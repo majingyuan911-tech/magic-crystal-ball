@@ -59,15 +59,15 @@ private const val GROUP_BALL = 1u
 private const val GROUP_ROOM = 2u
 private const val GROUP_PALM = 4u
 
-private const val BALL_RADIUS = 0.02f          // 乒乓球 40mm 直径
+private const val BALL_RADIUS = 0.035f          // 加大：更接近手心能握住的球
+private const val THROW_MAX_SPEED = 3.0f        // 投掷上限，放慢节奏
 private const val PALM_BAT_RADIUS = 0.07f
 private const val SPAWN_COOLDOWN_NS = 800_000_000L
 private const val PALM_UP_DOT = 0.55f          // 掌心法线与世界上方向夹角门限
 private const val PINCH_GRAB = 0.85f
 private const val PINCH_RELEASE = 0.45f
 private const val MAX_BALLS = 6
-private const val MAX_WINDOWS = 2
-private const val MAX_CRYSTALS = 10
+private const val MAX_CRYSTALS = 6
 
 /** 按类型把组件挂到实体上（ComponentSet 的 set 在 Kotlin 侧用类型索引最稳）。 */
 private inline fun <reified T : Component> Entity.setComponent(component: T) {
@@ -185,7 +185,6 @@ private class MeshRoom {
     val root = Entity()
     private val entities = HashMap<Any, Entity>()
     private var subscription: Cancellable? = null
-    private var decorWindows = 0
     private var decorCrystals = 0
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
@@ -221,16 +220,13 @@ private class MeshRoom {
         val mesh = runCatching { MeshResource.loadFromMeshAnchor(anchor.anchorUUID) }.getOrNull() ?: return
         val existing = entities[key]
         if (existing != null) {
-            existing.components[com.pico.spatial.core.ecs.ModelComponent::class.java]?.mesh = mesh
             existing.components[CollisionComponent::class.java]?.collisionShape =
                 listOf(ShapeResource.createStaticMesh(mesh))
             return
         }
-        val material = PhysicallyBasedMaterial.create().apply {
-            setBaseColor(Color4(0.55f, 0.75f, 0.95f, 0.18f))
-            setOpacity(0.18f)
-        }
-        val entity = ModelEntity(mesh, material).apply {
+        // 只做碰撞，不渲染：网格是一直在更新的实时扫描，画出来会闪烁乱动
+        val entity = Entity().apply {
+            setName("room_collider")
             setComponent(
                 CollisionComponent(
                     collisionShape = listOf(ShapeResource.createStaticMesh(mesh)),
@@ -257,20 +253,17 @@ private class MeshRoom {
         entities[key] = entity
         root.addChild(entity)
         runCatching {
-            // 全局预算：整个房间最多 2 扇魔法窗、10 颗水晶，避免每个锚点都堆一遍
-            val withWindow = decorWindows < MAX_WINDOWS
-            if (withWindow) decorWindows++
+            // 全局预算：房间内最多 6 颗水晶，只做零星点缀
             val crystals = when {
                 decorCrystals >= MAX_CRYSTALS -> 0
-                else -> minOf(2, MAX_CRYSTALS - decorCrystals).also { decorCrystals += it }
+                else -> minOf(1, MAX_CRYSTALS - decorCrystals).also { decorCrystals += it }
             }
-            if (withWindow || crystals > 0) {
+            if (crystals > 0) {
                 decorateWall(
                     root,
                     anchor.transform.position,
                     anchor.boundingBoxSize,
                     anchor.anchorUUID.hashCode(),
-                    withWindow = withWindow,
                     crystalCount = crystals,
                 )
             }
@@ -296,7 +289,6 @@ class BallWorld {
         val radius: Float,
         var held: Boolean = false,
         var lastPalmHit: Long = 0L,
-        val motes: List<Entity> = emptyList(),
     )
 
     private var colorCursor = Random.nextInt(MAGIC_PALETTE.size)
@@ -308,6 +300,8 @@ class BallWorld {
     private var pinchReleased = true
 
     private var heldBall: BallEntity? = null
+    private var palmBall: BallEntity? = null
+    private var palmBallLostNs = 0L
     private var graspOffset = Vector3.ZERO
     private var lastHandPos = Vector3.ZERO
     private var handVelocity = Vector3.ZERO
@@ -335,17 +329,32 @@ class BallWorld {
         val rightPalm = rightPose?.let { palmWorld(it) }
         val pinch = data.rightPinch
 
-        // 1. 左手掌心朝上 -> 生成球
+        // 1. 左手掌心朝上 -> 球出现在手心中，并随手掌固定移动；等右手来捏取
         if (leftPose != null && leftPalm != null) {
-            val up = leftPose[HandJoint.Index.PALM].rotation.rotateVector(Vector3(0f, 1f, 0f))
-            val palmUp = up.y > PALM_UP_DOT
-            val lastPos = leftPalmLast
-            val moved = if (leftPalmSeenNs == 0L) 0f else distance(leftPalm, lastPos)
-            leftPalmLast = leftPalm
-            leftPalmSeenNs = now
-            if (palmUp && moved < 0.05f && now - lastSpawnNs > SPAWN_COOLDOWN_NS) {
-                spawnBall(at = leftPalm + Vector3(0f, 0.05f, 0f))
-                lastSpawnNs = now
+            val palmJoint = leftPose[HandJoint.Index.PALM]
+            val wrist = root.convertPositionFrom(leftPose[HandJoint.Index.WRIST].position, null)
+            val palmNormal = palmJoint.rotation.rotateVector(Vector3(0f, 1f, 0f))
+            val palmUp = palmNormal.y > PALM_UP_DOT
+            // 球放在手心正中：从手腕指向掌心的方向上略微前移
+            val handDir = (leftPalm - wrist).normalizeSafe()
+            val palmCenter = leftPalm + handDir * (BALL_RADIUS * 0.85f)
+
+            val held = palmBall
+            if (held == null) {
+                if (palmUp && heldBall == null && now - lastSpawnNs > SPAWN_COOLDOWN_NS) {
+                    palmBall = spawnBall(at = palmCenter, asPalmHeld = true)
+                    lastSpawnNs = now
+                    palmBallLostNs = 0L
+                }
+            } else {
+                setBallPosition(held, palmCenter)
+                palmBallLostNs = 0L
+            }
+        } else if (palmBall != null) {
+            // 手丢了：0.4 秒后松手，让球自然落下
+            if (palmBallLostNs == 0L) palmBallLostNs = now
+            if (now - palmBallLostNs > 400_000_000L) {
+                palmBall?.let { dropFromPalm(it) }
             }
         }
 
@@ -361,7 +370,11 @@ class BallWorld {
         }
 
         if (pinchValue > PINCH_GRAB && pinchReleased && heldBall == null && pinchPos != null) {
-            val target = nearestBall(pinchPos, maxDistance = 0.15f)
+            // 优先抓手心里那颗球
+            val inPalm = palmBall?.takeIf {
+                distance(positionOf(it) ?: pinchPos, pinchPos) <= 0.20f
+            }
+            val target = inPalm ?: nearestBall(pinchPos, maxDistance = 0.15f)
             if (target != null) {
                 grab(target, pinchPos)
                 pinchReleased = false
@@ -410,19 +423,7 @@ class BallWorld {
             autoDemoNs = now
         }
 
-        // 环绕魔法粒子 + 手腕护腕跟随
-        for ((idx, ball) in balls.withIndex()) {
-            val p = ball.entity.components[TransformComponent::class.java]?.position ?: continue
-            ball.motes.forEachIndexed { i, mote ->
-                val a = magicTime * (1.6f + i * 0.4f) + idx * 1.3f + i * 2.1f
-                val r = ball.radius * 2.6f
-                mote.components[TransformComponent::class.java]?.position = Vector3(
-                    p.x + kotlin.math.cos(a) * r,
-                    p.y + kotlin.math.sin(a * 1.3f) * r * 0.6f,
-                    p.z + kotlin.math.sin(a) * r,
-                )
-            }
-        }
+        // 手腕护腕跟随
         bracer?.let { b ->
             val wrist = data.right?.let {
                 root.convertPositionFrom(it[HandJoint.Index.WRIST].position, null)
@@ -439,6 +440,7 @@ class BallWorld {
             val pos = ball.entity.components[TransformComponent::class.java]?.position ?: continue
             if (pos.length() > 12f || pos.y < -1.5f) {
                 if (ball === heldBall) heldBall = null
+                if (ball === palmBall) palmBall = null
                 ball.entity.removeFromParent()
                 ball.entity.destroy()
                 it.remove()
@@ -457,7 +459,8 @@ class BallWorld {
             ?.first
 
     private fun grab(ball: BallEntity, handPos: Vector3) {
-        val pos = ball.entity.components[TransformComponent::class.java]?.position ?: return
+        val pos = positionOf(ball) ?: return
+        if (ball === palmBall) palmBall = null
         ball.held = true
         heldBall = ball
         graspOffset = pos - handPos
@@ -475,16 +478,35 @@ class BallWorld {
             rigidBodyMode = RigidBodyMode.DYNAMIC
             isAffectedByGravity = true
         }
-        val raw = handVelocity * 0.55f
-        val v = if (raw.length() > 6f) raw.normalizeSafe() * 6f else raw
+        // 放慢投掷速度，给用户反应时间
+        val raw = handVelocity * 0.18f
+        val v = if (raw.length() > THROW_MAX_SPEED) raw.normalizeSafe() * THROW_MAX_SPEED else raw
         ball.entity.setComponent(PhysicsVelocityComponent(v, Vector3.ZERO))
+    }
+
+    /** 手心托着的球直接松手落地。 */
+    private fun dropFromPalm(ball: BallEntity) {
+        if (ball === palmBall) palmBall = null
+        ball.held = false
+        ball.entity.components[RigidBodyComponent::class.java]?.apply {
+            rigidBodyMode = RigidBodyMode.DYNAMIC
+            isAffectedByGravity = true
+        }
+        ball.entity.setComponent(PhysicsVelocityComponent(Vector3.ZERO, Vector3.ZERO))
+    }
+
+    private fun positionOf(ball: BallEntity): Vector3? =
+        ball.entity.components[TransformComponent::class.java]?.position
+
+    private fun setBallPosition(ball: BallEntity, position: Vector3) {
+        ball.entity.components[TransformComponent::class.java]?.position = position
     }
 
     private fun pushBall(ball: BallEntity, velocity: Vector3) {
         ball.entity.components[PhysicsVelocityComponent::class.java]?.linearVelocity = velocity
     }
 
-    private fun spawnBall(at: Vector3) {
+    private fun spawnBall(at: Vector3, asPalmHeld: Boolean = false): BallEntity? {
         if (balls.size >= MAX_BALLS) {
             balls.firstOrNull()?.let {
                 it.entity.removeFromParent()
@@ -495,17 +517,12 @@ class BallWorld {
         // 每次取一个与上次不同的魔法色
         colorCursor = (colorCursor + 1 + Random.nextInt(MAGIC_PALETTE.size - 1)) % MAGIC_PALETTE.size
         val color = MAGIC_PALETTE[colorCursor]
-        val material = magicMaterial(color, 0.22f)
+        // 只保留球体本身，不加内核光晕/环绕粒子
+        val material = glassMaterial(color, 0.22f)
         val mesh = MeshResource.createSphere(BALL_RADIUS)
         val entity = ModelEntity(mesh, material).apply {
             setName("magic_orb")
             components[TransformComponent::class.java]?.position = at
-            // 半透明球体内核：ADD 混合，让球心透出光
-            val core = ModelEntity(
-                MeshResource.createSphere(BALL_RADIUS * 0.42f),
-                magicMaterial(color, 0.85f, additive = true),
-            ).apply { setName("magic_orb_core") }
-            addChild(core)
             setComponent(
                 CollisionComponent(
                     collisionShape = listOf(ShapeResource.createSphere(BALL_RADIUS)),
@@ -524,8 +541,8 @@ class BallWorld {
             )
             setComponent(
                 RigidBodyComponent().apply {
-                    rigidBodyMode = RigidBodyMode.DYNAMIC
-                    isAffectedByGravity = true
+                    rigidBodyMode = if (asPalmHeld) RigidBodyMode.KINEMATIC else RigidBodyMode.DYNAMIC
+                    isAffectedByGravity = !asPalmHeld
                     massProperties = MassProperties(
                         mass = 0.0027f,
                         centerOfMass = Vector3.ZERO,
@@ -537,27 +554,22 @@ class BallWorld {
                     collisionDetectionMode = CollisionDetectionMode.CONTINUOUS
                 },
             )
-            setComponent(PhysicsVelocityComponent(Vector3(0f, -0.2f, 0f), Vector3.ZERO))
+            setComponent(PhysicsVelocityComponent(Vector3.ZERO, Vector3.ZERO))
         }
-        // 环绕魔法粒子：3 颗 ADD 光点绕着球体飞
-        val motes = (0 until 3).map { i ->
-            ModelEntity(
-                MeshResource.createSphere(BALL_RADIUS * 0.22f),
-                magicMaterial(MAGIC_PALETTE[(colorCursor + i + 1) % MAGIC_PALETTE.size], 0.7f, additive = true),
-            ).apply { setName("orb_mote_$i") }
-        }
-        motes.forEach { root.addChild(it) }
 
         root.addChild(entity)
-        balls.add(BallEntity(entity, BALL_RADIUS, motes = motes))
+        val created = BallEntity(entity, BALL_RADIUS, held = asPalmHeld)
+        balls.add(created)
         lastSpawnNs = System.nanoTime()
-        android.util.Log.i("MRBALL", "spawn at=$at total=${balls.size}")
+        android.util.Log.i("MRBALL", "spawn at=$at palmHeld=$asPalmHeld total=${balls.size}")
+        return created
     }
 
     fun dispose() {
         balls.forEach { runCatching { it.entity.destroy() } }
         balls.clear()
         heldBall = null
+        palmBall = null
     }
 
     private fun distance(a: Vector3, b: Vector3): Float {

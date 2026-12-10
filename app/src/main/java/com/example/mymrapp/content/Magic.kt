@@ -1,15 +1,14 @@
 package com.example.mymrapp.content
 
 import com.pico.spatial.core.ecs.Entity
-import com.pico.spatial.core.ecs.LoadType
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.Material
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
-import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import kotlin.math.PI
 import kotlin.math.cos
@@ -26,37 +25,21 @@ val MAGIC_PALETTE = listOf(
     Color4(1.00f, 0.46f, 0.36f, 1f),
 )
 
-/** 半透明发光材质：用于魔法球与光晕。 */
-fun magicMaterial(color: Color4, opacity: Float, additive: Boolean = false): Material {
-    val mode = if (additive) BlendingMode.ADD else BlendingMode.TRANSPARENT
-    return PhysicallyBasedMaterial.create(mode).apply {
+/** 半透明玻璃材质：魔法球与水晶共用，靠透明度+自发光读出"玻璃感"。 */
+fun glassMaterial(color: Color4, opacity: Float): Material =
+    PhysicallyBasedMaterial.create(BlendingMode.TRANSPARENT).apply {
         setBaseColor(Color4(color.red, color.green, color.blue, opacity))
         setOpacity(opacity)
-        setEmissiveColor(
-            Color4(color.red * 0.85f, color.green * 0.85f, color.blue * 0.85f, 1f),
-        )
-        setRoughness(0.12f)
+        setEmissiveColor(Color4(color.red * 0.45f, color.green * 0.45f, color.blue * 0.45f, 1f))
+        setRoughness(0.08f)
         setMetallic(0f)
-    }
-}
-
-/** 实心微光材质：水晶、宝石等需要实体感的装饰。 */
-fun crystalMaterial(color: Color4): Material =
-    PhysicallyBasedMaterial.create(BlendingMode.OPAQUE).apply {
-        setBaseColor(color)
-        setEmissiveColor(
-            Color4(color.red * 0.55f, color.green * 0.55f, color.blue * 0.55f, 1f),
-        )
-        setRoughness(0.25f)
-        setMetallic(0.15f)
     }
 
 /**
  * 空气里漂浮的魔法尘埃：一批小光点缓慢上下浮动、绕自身的圆周漂移。
- * 由 System 每帧推进，不依赖粒子组件，开销可控。
  */
 class AmbientMagic(
-    private val count: Int = 40,
+    private val count: Int = 36,
     private val radius: Float = 1.9f,
     private val height: Float = 2.0f,
 ) {
@@ -77,8 +60,8 @@ class AmbientMagic(
         val rnd = Random(2026)
         repeat(count) { i ->
             val color = MAGIC_PALETTE[i % MAGIC_PALETTE.size]
-            val mesh = MeshResource.createSphere(0.016f + rnd.nextFloat() * 0.014f)
-            val entity = ModelEntity(mesh, magicMaterial(color, 0.75f, additive = true)).apply {
+            val mesh = MeshResource.createSphere(0.008f + rnd.nextFloat() * 0.008f)
+            val entity = ModelEntity(mesh, glassMaterial(color, 0.6f)).apply {
                 setName("magic_mote_$i")
             }
             val angle = rnd.nextFloat() * 2f * PI.toFloat()
@@ -95,9 +78,9 @@ class AmbientMagic(
                     entity = entity,
                     origin = origin,
                     phase = rnd.nextFloat() * 2f * PI.toFloat(),
-                    speed = 0.15f + rnd.nextFloat() * 0.25f,
-                    orbit = 0.06f + rnd.nextFloat() * 0.14f,
-                    bob = 0.08f + rnd.nextFloat() * 0.18f,
+                    speed = 0.12f + rnd.nextFloat() * 0.18f,
+                    orbit = 0.05f + rnd.nextFloat() * 0.10f,
+                    bob = 0.06f + rnd.nextFloat() * 0.12f,
                 ),
             )
         }
@@ -128,27 +111,18 @@ class MagicBracer {
         built = true
         val ring = ModelEntity(
             MeshResource.createTorus(0.028f, 0.006f),
-            magicMaterial(Color4(1.00f, 0.80f, 0.35f, 1f), 0.9f, additive = true),
+            glassMaterial(Color4(1.00f, 0.80f, 0.35f, 1f), 0.85f),
         ).apply { setName("bracer_ring") }
         root.addChild(ring)
 
         val gem = ModelEntity(
             MeshResource.createSphere(0.010f),
-            crystalMaterial(Color4(0.36f, 0.86f, 1.00f, 1f)),
+            glassMaterial(Color4(0.36f, 0.86f, 1.00f, 1f), 0.9f),
         ).apply {
             setName("bracer_gem")
             components[TransformComponent::class.java]?.position = Vector3(0f, 0f, 0.028f)
         }
         root.addChild(gem)
-
-        val glow = ModelEntity(
-            MeshResource.createSphere(0.020f),
-            magicMaterial(Color4(0.40f, 0.90f, 1.00f, 1f), 0.35f, additive = true),
-        ).apply {
-            setName("bracer_glow")
-            components[TransformComponent::class.java]?.position = Vector3(0f, 0f, 0.028f)
-        }
-        root.addChild(glow)
     }
 
     fun follow(position: Vector3) {
@@ -156,91 +130,86 @@ class MagicBracer {
     }
 }
 
-/** 窗外魔法世界：用提供的风景图作为基础色 + 自发光贴图。 */
-private var cachedWindowTexture: TextureResource? = null
-
-fun windowMaterial(): Material {
-    val tex = cachedWindowTexture ?: runCatching {
-        TextureResource.load("magic_world.jpg", LoadType.FROM_ASSETS)
-    }.onFailure {
-        android.util.Log.i("MRBALL", "magic world texture failed: ${it.message}")
-    }.getOrNull()?.also { cachedWindowTexture = it }
-
-    return PhysicallyBasedMaterial.create(
-        if (tex != null) BlendingMode.OPAQUE else BlendingMode.TRANSPARENT,
-    ).apply {
-        if (tex != null) {
-            setBaseColorTexture(tex)
-            setEmissiveTexture(tex)
-            setEmissiveColor(Color4(0.85f, 0.85f, 1.0f, 1f))
-            setRoughness(0.35f)
-            setMetallic(0f)
-        } else {
-            setBaseColor(Color4(0.55f, 0.45f, 1.0f, 0.62f))
-            setOpacity(0.62f)
-            setEmissiveColor(Color4(0.5f, 0.4f, 1.0f, 1f))
-        }
+/**
+ * 六棱水晶：用 6 片薄板围成一圈棱柱 + 顶部锥体，全部为多边形实体，不用贴图。
+ * 半透明多色，靠 facet 之间的明暗差读出水晶感。
+ */
+fun spawnHexCrystal(
+    parent: Entity,
+    base: Vector3,
+    height: Float,
+    radius: Float,
+    color: Color4,
+    nameSuffix: String,
+) {
+    val body = Entity().apply {
+        setName("hex_crystal_$nameSuffix")
+        components[TransformComponent::class.java]?.position = base
     }
+
+    val facetThickness = radius * 0.16f
+    val facetWidth = radius * 0.95f
+    val facetMesh = MeshResource.createBox(Vector3(facetWidth, height, facetThickness), 0.0f)
+    val facetMat = glassMaterial(color, 0.52f)
+
+    repeat(6) { i ->
+        val angle = i * (PI.toFloat() / 3f)
+        val facet = ModelEntity(facetMesh, facetMat).apply {
+            setName("hex_facet_${nameSuffix}_$i")
+        }
+        facet.components[TransformComponent::class.java]?.apply {
+            setPosition(Vector3(cos(angle) * radius * 0.86f, 0f, sin(angle) * radius * 0.86f))
+            setEulerAngles(EulerAngles(0f, -angle, 0f))
+        }
+        body.addChild(facet)
+    }
+
+    // 顶端小锥面
+    val tip = ModelEntity(
+        MeshResource.createCone(radius * 0.92f, height * 0.22f),
+        glassMaterial(color, 0.6f),
+    ).apply {
+        setName("hex_tip_$nameSuffix")
+        components[TransformComponent::class.java]?.position = Vector3(0f, height * 0.5f, 0f)
+    }
+    body.addChild(tip)
+
+    parent.addChild(body)
 }
 
 /**
- * 墙面魔法装饰：在扫描出的网格锚点附近放置悬浮水晶与一扇"魔法窗"。
- * 窗子是一块自发光面板，代表窗外透进来的魔法世界光。
+ * 在扫描出的墙面上零星放置六棱水晶。只做"点状点缀"，不覆盖整面墙。
  */
 fun decorateWall(
     anchorRoot: Entity,
     center: Vector3,
     size: Vector3,
     seed: Int,
-    withWindow: Boolean = true,
-    crystalCount: Int = 3,
+    crystalCount: Int = 2,
 ) {
+    if (crystalCount <= 0) return
     val rnd = Random(seed)
     val normal = Vector3(rnd.nextFloat() - 0.5f, 0f, rnd.nextFloat() - 0.5f).let {
         val len = kotlin.math.sqrt(it.x * it.x + it.z * it.z)
         if (len < 1e-4f) Vector3(0f, 0f, 1f) else Vector3(it.x / len, 0f, it.z / len)
     }
     val tangent = Vector3(-normal.z, 0f, normal.x)
+    val halfWidth = maxOf(size.x, size.z, 0.6f) * 0.30f
 
-    // 一扇魔法窗：用窗外魔法世界贴图，让"墙后是另一个世界"成立
-    val windowW = 0.55f + rnd.nextFloat() * 0.35f
-    val windowH = 0.75f + rnd.nextFloat() * 0.35f
-    if (withWindow) {
-    val window = ModelEntity(
-        MeshResource.createBox(Vector3(windowW, windowH, 0.015f), 0.02f),
-        windowMaterial(),
-    ).apply {
-        setName("magic_window_${rnd.nextInt(10000)}")
-        components[TransformComponent::class.java]?.position =
-            center + Vector3(0f, 0.15f, 0f) + normal * 0.02f
-    }
-    anchorRoot.addChild(window)
-    }
-
-    // 悬浮水晶（数量由调用方控制）
     repeat(crystalCount) { i ->
-        val h = 0.10f + rnd.nextFloat() * 0.22f
-        val crystal = ModelEntity(
-            MeshResource.createCone(0.02f + rnd.nextFloat() * 0.02f, h),
-            crystalMaterial(MAGIC_PALETTE[rnd.nextInt(MAGIC_PALETTE.size)]),
-        ).apply {
-            setName("crystal_${rnd.nextInt(10000)}_$i")
-            components[TransformComponent::class.java]?.position =
-                center + tangent * ((rnd.nextFloat() - 0.5f) * maxOf(size.x, 0.6f)) +
-                    Vector3(0f, (rnd.nextFloat() - 0.5f) * 0.6f, 0f) +
-                    normal * (0.03f + rnd.nextFloat() * 0.05f)
-        }
-        anchorRoot.addChild(crystal)
-
-        // 水晶外围的柔光
-        val halo = ModelEntity(
-            MeshResource.createSphere(0.045f + rnd.nextFloat() * 0.02f),
-            magicMaterial(MAGIC_PALETTE[rnd.nextInt(MAGIC_PALETTE.size)], 0.28f, additive = true),
-        ).apply {
-            setName("crystal_halo_${rnd.nextInt(10000)}_$i")
-            components[TransformComponent::class.java]?.position =
-                crystal.components[TransformComponent::class.java]?.position ?: center
-        }
-        anchorRoot.addChild(halo)
+        val height = 0.10f + rnd.nextFloat() * 0.16f
+        val radius = 0.018f + rnd.nextFloat() * 0.012f
+        val base = center +
+            tangent * ((rnd.nextFloat() - 0.5f) * 2f * halfWidth) +
+            Vector3(0f, (rnd.nextFloat() - 0.55f) * 0.5f, 0f) +
+            normal * 0.03f
+        spawnHexCrystal(
+            parent = anchorRoot,
+            base = base,
+            height = height,
+            radius = radius,
+            color = MAGIC_PALETTE[rnd.nextInt(MAGIC_PALETTE.size)],
+            nameSuffix = "${seed}_$i",
+        )
     }
 }
