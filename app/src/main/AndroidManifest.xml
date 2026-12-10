@@ -4,6 +4,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- 手部追踪用于"掌心生成/捏合抓取"交互 -->
     <uses-permission android:name="com.picovr.permission.HAND_TRACKING"/>
+    <!-- 空间数据用于扫描房间网格（墙面反弹、墙面魔法装饰） -->
+    <uses-permission android:name="com.picovr.permission.SPATIAL_DATA"/>
     <application
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"

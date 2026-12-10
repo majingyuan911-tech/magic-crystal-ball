@@ -66,6 +66,8 @@ private const val PALM_UP_DOT = 0.55f          // 掌心法线与世界上方向
 private const val PINCH_GRAB = 0.85f
 private const val PINCH_RELEASE = 0.45f
 private const val MAX_BALLS = 6
+private const val MAX_WINDOWS = 2
+private const val MAX_CRYSTALS = 10
 
 /** 按类型把组件挂到实体上（ComponentSet 的 set 在 Kotlin 侧用类型索引最稳）。 */
 private inline fun <reified T : Component> Entity.setComponent(component: T) {
@@ -77,16 +79,23 @@ fun HomeStage() {
     val handProvider = remember { HandTrackingProvider() }
     val world = remember { BallWorld() }
     val room = remember { MeshRoom() }
+    val ambient = remember { AmbientMagic() }
+    val bracer = remember { MagicBracer() }
 
-    // 注册 ECS System：引擎会按帧调用它的 update(context)
     DisposableEffect(handProvider) {
         BallRuntime.world = world
+        BallRuntime.ambient = ambient
+        BallRuntime.bracer = bracer
+        ambient.build()
+        bracer.build()
         handProvider.start()
         EcsSystem.register(BallSystem::class.java)
         onDispose {
             EcsSystem.unregister(BallSystem::class.java)
             handProvider.stop()
             BallRuntime.world = null
+            BallRuntime.ambient = null
+            BallRuntime.bracer = null
         }
     }
 
@@ -109,6 +118,8 @@ fun HomeStage() {
             content.addEntity(room.root)
             content.addEntity(world.root)
             content.addEntity(fallbackFloor())
+            content.addEntity(ambient.root)
+            content.addEntity(bracer.root)
         },
     )
 }
@@ -146,6 +157,8 @@ private fun fallbackFloor(): Entity {
  */
 object BallRuntime {
     var world: BallWorld? = null
+    var ambient: AmbientMagic? = null
+    var bracer: MagicBracer? = null
     @Volatile var hand: HandTrackingData? = null
     private val empty = HandTrackingData(null, null, 0L)
     fun handOrDefault(): HandTrackingData = hand ?: empty
@@ -157,7 +170,12 @@ object BallRuntime {
  */
 class BallSystem : EcsSystem() {
     override fun update(context: SceneUpdateContext) {
-        BallRuntime.world?.step(BallRuntime.handOrDefault(), context.deltaTime)
+        BallRuntime.world?.step(
+            BallRuntime.handOrDefault(),
+            context.deltaTime,
+            BallRuntime.ambient,
+            BallRuntime.bracer,
+        )
     }
 }
 
@@ -167,19 +185,27 @@ private class MeshRoom {
     val root = Entity()
     private val entities = HashMap<Any, Entity>()
     private var subscription: Cancellable? = null
+    private var decorWindows = 0
+    private var decorCrystals = 0
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
     fun start() {
         roomOwner = this
-        MeshTrackingManager.start()
-        subscription = MeshTrackingManager.subscribeAnchorUpdate { update ->
-            when (update.event) {
-                AnchorUpdate.Event.ADDED, AnchorUpdate.Event.UPDATED ->
-                    scope.launch { upsert(update.anchor) }
-                AnchorUpdate.Event.REMOVED -> scope.launch { remove(update.anchor) }
-                else -> Unit
+        // 空间网格需要 SPATIAL_DATA 权限；任何一步失败都不能拖垮整个场景
+        val started = runCatching { MeshTrackingManager.start() }
+        android.util.Log.i("MRBALL", "mesh start ok=${started.isSuccess} err=${started.exceptionOrNull()?.message}")
+        subscription = runCatching {
+            MeshTrackingManager.subscribeAnchorUpdate { update ->
+                when (update.event) {
+                    AnchorUpdate.Event.ADDED, AnchorUpdate.Event.UPDATED ->
+                        scope.launch { upsert(update.anchor) }
+                    AnchorUpdate.Event.REMOVED -> scope.launch { remove(update.anchor) }
+                    else -> Unit
+                }
             }
-        }
+        }.onFailure {
+            android.util.Log.i("MRBALL", "mesh subscribe failed: ${it.message}")
+        }.getOrNull()
     }
 
     fun stop() {
@@ -230,6 +256,25 @@ private class MeshRoom {
         }
         entities[key] = entity
         root.addChild(entity)
+        runCatching {
+            // 全局预算：整个房间最多 2 扇魔法窗、10 颗水晶，避免每个锚点都堆一遍
+            val withWindow = decorWindows < MAX_WINDOWS
+            if (withWindow) decorWindows++
+            val crystals = when {
+                decorCrystals >= MAX_CRYSTALS -> 0
+                else -> minOf(2, MAX_CRYSTALS - decorCrystals).also { decorCrystals += it }
+            }
+            if (withWindow || crystals > 0) {
+                decorateWall(
+                    root,
+                    anchor.transform.position,
+                    anchor.boundingBoxSize,
+                    anchor.anchorUUID.hashCode(),
+                    withWindow = withWindow,
+                    crystalCount = crystals,
+                )
+            }
+        }
         android.util.Log.i("MRBALL", "mesh collider added, total=${entities.size}")
     }
 
@@ -251,7 +296,11 @@ class BallWorld {
         val radius: Float,
         var held: Boolean = false,
         var lastPalmHit: Long = 0L,
+        val motes: List<Entity> = emptyList(),
     )
+
+    private var colorCursor = Random.nextInt(MAGIC_PALETTE.size)
+    private var magicTime = 0f
 
     private val balls = ArrayList<BallEntity>()
     private var lastSpawnNs = 0L
@@ -267,9 +316,11 @@ class BallWorld {
     private var autoDemoNs = 0L
     private var lastLogNs = 0L
 
-    fun step(data: HandTrackingData, deltaTime: Float) {
+    fun step(data: HandTrackingData, deltaTime: Float, ambient: AmbientMagic? = null, bracer: MagicBracer? = null) {
         val now = System.nanoTime()
         val dt = deltaTime.coerceIn(0.001f, 0.1f)
+        magicTime += dt
+        ambient?.update(magicTime)
         if (now - lastLogNs > 1_000_000_000L) {
             lastLogNs = now
             android.util.Log.d(
@@ -359,6 +410,28 @@ class BallWorld {
             autoDemoNs = now
         }
 
+        // 环绕魔法粒子 + 手腕护腕跟随
+        for ((idx, ball) in balls.withIndex()) {
+            val p = ball.entity.components[TransformComponent::class.java]?.position ?: continue
+            ball.motes.forEachIndexed { i, mote ->
+                val a = magicTime * (1.6f + i * 0.4f) + idx * 1.3f + i * 2.1f
+                val r = ball.radius * 2.6f
+                mote.components[TransformComponent::class.java]?.position = Vector3(
+                    p.x + kotlin.math.cos(a) * r,
+                    p.y + kotlin.math.sin(a * 1.3f) * r * 0.6f,
+                    p.z + kotlin.math.sin(a) * r,
+                )
+            }
+        }
+        bracer?.let { b ->
+            val wrist = data.right?.let {
+                root.convertPositionFrom(it[HandJoint.Index.WRIST].position, null)
+            } ?: data.left?.let {
+                root.convertPositionFrom(it[HandJoint.Index.WRIST].position, null)
+            }
+            if (wrist != null) b.follow(wrist)
+        }
+
         // 4. 越界回收
         val it = balls.iterator()
         while (it.hasNext()) {
@@ -419,20 +492,20 @@ class BallWorld {
                 balls.remove(it)
             }
         }
-        val material = PhysicallyBasedMaterial.create().apply {
-            setBaseColor(
-                Color4(
-                    Random.nextFloat() * 0.8f + 0.2f,
-                    Random.nextFloat() * 0.8f + 0.2f,
-                    Random.nextFloat() * 0.8f + 0.2f,
-                    1f,
-                ),
-            )
-        }
+        // 每次取一个与上次不同的魔法色
+        colorCursor = (colorCursor + 1 + Random.nextInt(MAGIC_PALETTE.size - 1)) % MAGIC_PALETTE.size
+        val color = MAGIC_PALETTE[colorCursor]
+        val material = magicMaterial(color, 0.22f)
         val mesh = MeshResource.createSphere(BALL_RADIUS)
-        val entity = ModelEntity(mesh, material as Material).apply {
-            setName("mr_ball")
+        val entity = ModelEntity(mesh, material).apply {
+            setName("magic_orb")
             components[TransformComponent::class.java]?.position = at
+            // 半透明球体内核：ADD 混合，让球心透出光
+            val core = ModelEntity(
+                MeshResource.createSphere(BALL_RADIUS * 0.42f),
+                magicMaterial(color, 0.85f, additive = true),
+            ).apply { setName("magic_orb_core") }
+            addChild(core)
             setComponent(
                 CollisionComponent(
                     collisionShape = listOf(ShapeResource.createSphere(BALL_RADIUS)),
@@ -466,10 +539,19 @@ class BallWorld {
             )
             setComponent(PhysicsVelocityComponent(Vector3(0f, -0.2f, 0f), Vector3.ZERO))
         }
+        // 环绕魔法粒子：3 颗 ADD 光点绕着球体飞
+        val motes = (0 until 3).map { i ->
+            ModelEntity(
+                MeshResource.createSphere(BALL_RADIUS * 0.22f),
+                magicMaterial(MAGIC_PALETTE[(colorCursor + i + 1) % MAGIC_PALETTE.size], 0.7f, additive = true),
+            ).apply { setName("orb_mote_$i") }
+        }
+        motes.forEach { root.addChild(it) }
+
         root.addChild(entity)
-        balls.add(BallEntity(entity, BALL_RADIUS))
+        balls.add(BallEntity(entity, BALL_RADIUS, motes = motes))
         lastSpawnNs = System.nanoTime()
-        android.util.Log.d("MRBALL", "spawn at=$at total=${balls.size}")
+        android.util.Log.i("MRBALL", "spawn at=$at total=${balls.size}")
     }
 
     fun dispose() {
