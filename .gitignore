@@ -1,4 +1,4 @@
-# Gradle files
+﻿# Gradle files
 .gradle/
 build/
 
@@ -41,4 +41,3 @@ local.properties
 
 # VibeLab local state
 .vibelab/
-vibelab.yaml

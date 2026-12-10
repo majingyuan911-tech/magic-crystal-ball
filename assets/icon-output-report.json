@@ -1,0 +1,117 @@
+{
+  "stage": "outputs",
+  "status": "PASS",
+  "inputs": [
+    {
+      "index": 0,
+      "path": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\MyMRApp\\assets\\icon.png",
+      "sha256": "bd0f6df478721521f8578bf043043b44459c42ce89537920dd705f29dc9f82ca",
+      "size": [
+        1024,
+        1024
+      ],
+      "alphaRange": [
+        220,
+        255
+      ],
+      "transparentPixels": 0,
+      "partialPixels": 4092,
+      "opaquePixels": 1044484,
+      "transparentRatio": 0.0,
+      "visibleRatio": 1.0,
+      "visibleBounds": [
+        0,
+        0,
+        1024,
+        1024
+      ],
+      "cornerAlpha": [
+        221,
+        220,
+        222,
+        222
+      ]
+    }
+  ],
+  "sdfs": [
+    {
+      "index": 0,
+      "path": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\MyMRApp\\app\\src\\main\\res\\drawable\\icon_3d_sdf_0.png",
+      "sha256": "2bf78185e4a1975aca2b77e2ff831cbd3d2b0f7b28931fe020730e50bc96b748",
+      "alphaSha256": "f5fb04aa5b882706b9309e885f19477261336ef76a150c3b4d3489dfac3953ec",
+      "size": [
+        1024,
+        1024
+      ],
+      "alphaRange": [
+        255,
+        255
+      ],
+      "transparentPixels": 0,
+      "partialPixels": 0,
+      "opaquePixels": 1048576,
+      "transparentRatio": 0.0,
+      "visibleRatio": 1.0,
+      "visibleBounds": [
+        0,
+        0,
+        1024,
+        1024
+      ],
+      "cornerAlpha": [
+        255,
+        255,
+        255,
+        255
+      ],
+      "expectedBounds": [
+        0,
+        0,
+        1024,
+        1024
+      ],
+      "coverageDrift": 0.0,
+      "outsidePixels": 0,
+      "missingPixels": 0
+    }
+  ],
+  "comparisons": [],
+  "errors": [],
+  "warnings": [],
+  "policy": {
+    "sdfSize": 1024,
+    "alphaCeiling": 200,
+    "edgeMarginPixels": 2,
+    "materialDrift": 0.05
+  },
+  "fallback": {
+    "path": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\MyMRApp\\app\\src\\main\\res\\mipmap-xxxhdpi\\ic_spatial_launcher.png",
+    "sha256": "fee61c18f1033ca0c935ac1aa45553cebbb38ecaacc6ed6568cb592a33b27503",
+    "size": [
+      1024,
+      1024
+    ],
+    "alphaRange": [
+      220,
+      255
+    ],
+    "transparentPixels": 0,
+    "partialPixels": 4092,
+    "opaquePixels": 1044484,
+    "transparentRatio": 0.0,
+    "visibleRatio": 1.0,
+    "visibleBounds": [
+      0,
+      0,
+      1024,
+      1024
+    ],
+    "cornerAlpha": [
+      221,
+      220,
+      222,
+      222
+    ],
+    "compositeDifference": 0.0
+  }
+}

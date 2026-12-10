@@ -1,0 +1,38 @@
+# PICO Vibe Lab release configuration
+# 应用：魔法水晶球（PICO Space Pro / PICO OS 6 / Spatial SDK 6.3.4）
+
+app:
+  name: "魔法水晶球"
+  slogan: "掌心浮现水晶球，捏合抓取，随手抛掷"
+  description: >-
+    左手掌心朝上，一颗随机颜色的魔法水晶球会在掌心浮现；用右手拇指与食指捏合将它抓住，
+    甩手抛出。水晶球拥有完整的刚体物理属性，像乒乓球一样在墙壁、桌面与地板上弹跳，
+    你还可以用手掌把它打回来。房间由设备实时扫描成空间网格，虚拟球体与真实环境在此刻无缝交融。
+  tags:
+    - vibelab_server_vibe_app_tag_casual_puzzle
+  category: game
+  icon: assets/icon.jpg
+  landscape: ""
+  detail_images: []
+  videos: []
+
+version:
+  name: "0.1.0"
+  notes: >-
+    首个版本：左手掌心生成随机色水晶球、右手捏合抓取与投掷、基于空间网格的墙面/桌面反弹、
+    手掌回击，以及手部追踪运行时授权。
+  contact_email: ""
+  review_notes: >-
+    需要手部追踪权限（com.picovr.permission.HAND_TRACKING），首次启动会弹窗申请。
+    请在 Full Space 状态下体验；若房间尚未完成空间扫描，球体会落在内置的兜底地板上。
+
+build:
+  repo_url: ""
+  repo_visibility: public
+  tech_stack: android_spatial
+  ai_tool: custom
+  ai_model: DeepSeek
+  features:
+    - hand_tracking
+    - mixed_reality
+  teammates: []

@@ -1,0 +1,46 @@
+{
+  "stage": "inputs",
+  "status": "PASS",
+  "inputs": [
+    {
+      "index": 0,
+      "path": "C:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\MyMRApp\\assets\\icon.png",
+      "sha256": "bd0f6df478721521f8578bf043043b44459c42ce89537920dd705f29dc9f82ca",
+      "size": [
+        1024,
+        1024
+      ],
+      "alphaRange": [
+        220,
+        255
+      ],
+      "transparentPixels": 0,
+      "partialPixels": 4092,
+      "opaquePixels": 1044484,
+      "transparentRatio": 0.0,
+      "visibleRatio": 1.0,
+      "visibleBounds": [
+        0,
+        0,
+        1024,
+        1024
+      ],
+      "cornerAlpha": [
+        221,
+        220,
+        222,
+        222
+      ]
+    }
+  ],
+  "sdfs": [],
+  "comparisons": [],
+  "errors": [],
+  "warnings": [],
+  "policy": {
+    "sdfSize": 1024,
+    "alphaCeiling": 200,
+    "edgeMarginPixels": 2,
+    "materialDrift": 0.05
+  }
+}
