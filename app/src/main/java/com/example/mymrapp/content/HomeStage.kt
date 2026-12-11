@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Component
+import com.pico.spatial.core.ecs.AnchorEntity
+import com.pico.spatial.core.ecs.anchor.AnchorTarget
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.PhysicsVelocityComponent
@@ -81,11 +83,14 @@ fun HomeStage() {
     val room = remember { MeshRoom() }
     val ambient = remember { AmbientMagic() }
     val bracer = remember { MagicBracer() }
+    // 相机目标锚点：让光斑面片始终朝向用户
+    val cameraAnchor = remember { AnchorEntity(AnchorTarget.createCameraTarget()) }
 
     DisposableEffect(handProvider) {
         BallRuntime.world = world
         BallRuntime.ambient = ambient
         BallRuntime.bracer = bracer
+        ambient.cameraEntity = cameraAnchor
         ambient.build()
         bracer.build()
         handProvider.start()
@@ -118,6 +123,7 @@ fun HomeStage() {
             content.addEntity(room.root)
             content.addEntity(world.root)
             content.addEntity(fallbackFloor())
+            content.addEntity(cameraAnchor)
             content.addEntity(ambient.root)
             content.addEntity(bracer.root)
         },
@@ -314,7 +320,6 @@ class BallWorld {
         val now = System.nanoTime()
         val dt = deltaTime.coerceIn(0.001f, 0.1f)
         magicTime += dt
-        ambient?.update(magicTime)
         if (now - lastLogNs > 1_000_000_000L) {
             lastLogNs = now
             android.util.Log.d(
@@ -396,6 +401,7 @@ class BallWorld {
 
         // 3. 手掌/拳头把球打回去（左右手都算）
         val palms = listOfNotNull(leftPalm, rightPalm)
+        ambient?.update(dt, magicTime, palms)
         for (ball in balls) {
             if (ball.held) continue
             val pos = ball.entity.components[TransformComponent::class.java]?.position ?: continue
