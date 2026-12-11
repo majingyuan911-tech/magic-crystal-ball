@@ -182,15 +182,19 @@ class CrystalDecor(
 }
 
 /** 把局部 +Y 轴转到给定法线（文件级，供两种水晶装饰共用）。 */
-private fun eulerForNormal(normal: Vector3, spinDegrees: Float): EulerAngles {
+private fun eulerForNormal(normal: Vector3, spinDegrees: Float): EulerAngles =
+    eulerForNormalWithTilt(normal, spinDegrees, 0f)
+
+/** 同上，但可叠加一个倾斜角，让两组摆件看起来不一样。 */
+private fun eulerForNormalWithTilt(normal: Vector3, spinDegrees: Float, tilt: Float): EulerAngles {
     val ax = abs(normal.x)
     val ay = abs(normal.y)
     val az = abs(normal.z)
     return when {
-        ay >= ax && ay >= az && normal.y > 0f -> EulerAngles(0f, spinDegrees, 0f)
-        ay >= ax && ay >= az -> EulerAngles(180f, spinDegrees, 0f)
-        ax >= az -> if (normal.x > 0f) EulerAngles(0f, 0f, -90f) else EulerAngles(0f, 0f, 90f)
-        else -> if (normal.z > 0f) EulerAngles(-90f, 0f, 0f) else EulerAngles(90f, 0f, 0f)
+        ay >= ax && ay >= az && normal.y > 0f -> EulerAngles(tilt, spinDegrees, 0f)
+        ay >= ax && ay >= az -> EulerAngles(180f + tilt, spinDegrees, 0f)
+        ax >= az -> if (normal.x > 0f) EulerAngles(tilt, 0f, -90f) else EulerAngles(tilt, 0f, 90f)
+        else -> if (normal.z > 0f) EulerAngles(-90f + tilt, 0f, 0f) else EulerAngles(90f + tilt, 0f, 0f)
     }
 }
 
@@ -201,6 +205,8 @@ class CrystalBunchDecor(
     private val assetPath: String,
     private val tint: Color4?,
     private val maxTotal: Int = 1,
+    private val spinOffset: Float = 0f,
+    private val tiltX: Float = 0f,
 ) {
     private var totalPlaced = 0
     private var lastCenter: Vector3? = null
@@ -237,7 +243,8 @@ class CrystalBunchDecor(
         val rawH = raw?.size?.y ?: 0f
         val scale = if (rawH > 1e-4f) targetHeight / rawH else 1f
         t.setScaleVector(Vector3(scale, scale, scale))
-        t.setEulerAngles(eulerForNormal(normal, rnd.nextFloat() * 360f))
+        val spin = spinOffset + rnd.nextFloat() * 360f
+        t.setEulerAngles(eulerForNormalWithTilt(normal, spin, tiltX))
 
         val b = runCatching { root.getVisualBounds(null) }.getOrNull()
         val halfH = ((b?.size?.y ?: 0f) * 0.5f).coerceAtLeast(0.001f)

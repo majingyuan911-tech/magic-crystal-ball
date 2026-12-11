@@ -92,7 +92,6 @@ fun HomeStage() {
         BallRuntime.bracer = bracer
         ambient.cameraEntity = cameraAnchor
         ambient.build()
-        bracer.build()
         handProvider.start()
         EcsSystem.register(BallSystem::class.java)
         onDispose {
@@ -103,6 +102,9 @@ fun HomeStage() {
             BallRuntime.bracer = null
         }
     }
+
+    // 手镯要加载模型，放到协程里
+    LaunchedEffect(bracer) { bracer.build() }
 
     // 只把手部数据写进持有者，避免每帧重组
     LaunchedEffect(handProvider) {
@@ -199,6 +201,8 @@ private class MeshRoom {
         "asset://models/Crystal2.usdz",
         com.pico.spatial.core.math.Color4(0.95f, 0.14f, 0.12f, 1f),
         maxTotal = 1,
+        spinOffset = 137f,
+        tiltX = 18f,
     )
     private var decorBunches = 0
 
@@ -490,12 +494,13 @@ class BallWorld {
 
         // 手腕护腕跟随
         bracer?.let { b ->
-            val wrist = data.right?.let {
-                root.convertPositionFrom(it[HandJoint.Index.WRIST].position, null)
-            } ?: data.left?.let {
-                root.convertPositionFrom(it[HandJoint.Index.WRIST].position, null)
+            val wristPose = data.right ?: data.left
+            val wristJoint = wristPose?.get(HandJoint.Index.WRIST)
+            if (wristJoint != null) {
+                val wp = root.convertPositionFrom(wristJoint.position, null)
+                val wr = root.convertRotationFrom(wristJoint.rotation, null)
+                b.follow(wp, wr)
             }
-            if (wrist != null) b.follow(wrist)
         }
 
         // 4. 越界回收

@@ -16,7 +16,10 @@ import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
 import com.pico.spatial.core.ecs.resource.TextureResource
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
+import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -207,33 +210,56 @@ class AmbientMagic(
 }
 
 /**
- * 手腕魔法护腕：一圈光环 + 镶嵌宝石，跟随真实手腕关节。
+ * 手腕魔法手镯：整只模型，按手腕的真实位置 + 朝向佩戴。
+ * - 位置：手腕关节世界坐标
+ * - 朝向：手腕关节的四元数，所以手腕怎么转它就怎么转（不再是水平固定）
+ * - 尺寸：自动按模型包围盒缩放到腕围尺度（模型原始约 3m，必须压）
+ * - 宝石面：靠 MODEL_CORRECTION 常量把"宝石那一面"转到手背方向
  */
-class MagicBracer {
+class MagicBracer(
+    private val assetPath: String = "asset://models/Ornate_gold_bracelet_with_gems.usdz",
+    private val targetSize: Float = 0.075f,
+) {
     val root = Entity()
     private var built = false
 
-    fun build() {
+    suspend fun build() {
         if (built) return
         built = true
-        val ring = ModelEntity(
-            MeshResource.createTorus(0.028f, 0.006f),
-            glassMaterial(Color4(1.00f, 0.80f, 0.35f, 1f), 0.85f),
-        ).apply { setName("bracer_ring") }
-        root.addChild(ring)
-
-        val gem = ModelEntity(
-            MeshResource.createSphere(0.010f),
-            glassMaterial(Color4(0.36f, 0.86f, 1.00f, 1f), 0.9f),
-        ).apply {
-            setName("bracer_gem")
-            components[TransformComponent::class.java]?.position = Vector3(0f, 0f, 0.028f)
+        val model = withContext(Dispatchers.IO) {
+            runCatching { Entity.load(assetPath) }.getOrNull()
         }
-        root.addChild(gem)
+        if (model == null) {
+            android.util.Log.i("BRACER", "bracelet load failed")
+            return
+        }
+        // 原始模型约 3m，按包围盒最长边缩到腕围尺寸
+        val b = runCatching { model.getVisualBounds(null) }.getOrNull()
+        val maxDim = b?.let { maxOf(it.size.x, it.size.y, it.size.z) } ?: 0f
+        val scale = if (maxDim > 1e-4f) targetSize / maxDim else 1f
+        android.util.Log.i("BRACER", "bracelet bounds=${b?.size} maxDim=$maxDim scale=$scale")
+
+        model.components[TransformComponent::class.java]?.apply {
+            setScaleVector(Vector3(scale, scale, scale))
+            // 模型自身坐标系修正：先试默认，宝石面不对再调这三个角
+            setEulerAngles(EulerAngles(MODEL_X, MODEL_Y, MODEL_Z))
+        }
+        root.addChild(model)
     }
 
-    fun follow(position: Vector3) {
-        root.components[TransformComponent::class.java]?.position = position
+    /** 每帧跟随手腕：位置 + 朝向。 */
+    fun follow(position: Vector3, rotation: Quat) {
+        root.components[TransformComponent::class.java]?.apply {
+            setPosition(position)
+            setQuaternion(rotation)
+        }
+    }
+
+    private companion object {
+        // 模型自身坐标修正（度）：绕 Y 转 0° 时宝石朝 +Z；若戴反了就改这里
+        const val MODEL_X = 0f
+        const val MODEL_Y = 0f
+        const val MODEL_Z = 0f
     }
 }
 
