@@ -18,7 +18,11 @@ import kotlin.random.Random
  * - 墙面（法线水平）就是侧躺 90°，地面/桌面（法线朝上）就是直立
  * - 绕法线随机旋转，避免每颗朝向一致
  */
-class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz") {
+class CrystalDecor(
+    private val assetPath: String = "asset://models/Crystal.usdz",
+    private val maxTotal: Int = 6,
+) {
+    private var totalPlaced = 0
 
     /** 返回加载后的根实体；只保留 candidates[keepIndex] 可见。 */
     private suspend fun loadOne(keepIndex: Int): Pair<Entity, Entity>? =
@@ -124,6 +128,7 @@ class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz"
     ): Boolean {
         val rnd = Random(seed)
         val variant = rnd.nextInt(3)
+        if (totalPlaced >= maxTotal) return false
         val loaded = loadOne(variant) ?: return false
         val root = loaded.first
         val keep = loaded.second
@@ -157,19 +162,7 @@ class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz"
         }
 
         val finalBounds = runCatching { keep.getVisualBounds(null) }.getOrNull()
-        // 材质：提高不透明度、降低粗糙度，让水晶更像实体玻璃而不是半透明碎片
-        runCatching {
-            walk(keep) { node ->
-                val mc = node.components[com.pico.spatial.core.ecs.ModelComponent::class.java]
-                mc?.materials?.forEach { m ->
-                    (m as? com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial)?.apply {
-                        setOpacity(0.92f)
-                        setRoughness(0.08f)
-                        setMetallic(0f)
-                    }
-                }
-            }
-        }
+        totalPlaced++
         android.util.Log.i(
             "CRYSTAL",
             "placed variant=$variant scale=$scale halfH=$halfHeight target=$desired " +
