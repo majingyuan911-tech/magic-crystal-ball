@@ -2,6 +2,7 @@ package com.example.mymrapp.content
 
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.EulerAngles
 import com.pico.spatial.core.math.Vector3
 import kotlinx.coroutines.Dispatchers
@@ -178,26 +179,98 @@ class CrystalDecor(
     }
 
     /** 把局部 +Y 轴转到给定法线；法线基本是轴对齐的，分 6 种情况处理。 */
-    private fun eulerForNormal(normal: Vector3, spinDegrees: Float): EulerAngles {
-        val ax = abs(normal.x)
-        val ay = abs(normal.y)
-        val az = abs(normal.z)
-        return when {
-            // 朝上（地面/桌面）：直立，绕 Y 自转
-            ay >= ax && ay >= az && normal.y > 0f -> EulerAngles(0f, spinDegrees, 0f)
-            // 朝下（天花板）：倒挂
-            ay >= ax && ay >= az -> EulerAngles(180f, spinDegrees, 0f)
-            // 墙：绕 X 或 Z 侧躺 90°，再绕法线自转
-            ax >= az -> if (normal.x > 0f) {
-                EulerAngles(0f, 0f, -90f + spinDegrees * 0f)
-            } else {
-                EulerAngles(0f, 0f, 90f)
-            }
-            else -> if (normal.z > 0f) {
-                EulerAngles(-90f, 0f, 0f)
-            } else {
-                EulerAngles(90f, 0f, 0f)
-            }
+}
+
+/** 把局部 +Y 轴转到给定法线（文件级，供两种水晶装饰共用）。 */
+private fun eulerForNormal(normal: Vector3, spinDegrees: Float): EulerAngles {
+    val ax = abs(normal.x)
+    val ay = abs(normal.y)
+    val az = abs(normal.z)
+    return when {
+        ay >= ax && ay >= az && normal.y > 0f -> EulerAngles(0f, spinDegrees, 0f)
+        ay >= ax && ay >= az -> EulerAngles(180f, spinDegrees, 0f)
+        ax >= az -> if (normal.x > 0f) EulerAngles(0f, 0f, -90f) else EulerAngles(0f, 0f, 90f)
+        else -> if (normal.z > 0f) EulerAngles(-90f, 0f, 0f) else EulerAngles(90f, 0f, 0f)
+    }
+}
+
+/**
+ * 成束水晶（Crystal2.usdz）：整组作为一个物件摆放，可整体染色。
+ */
+class CrystalBunchDecor(
+    private val assetPath: String,
+    private val tint: Color4?,
+    private val maxTotal: Int = 1,
+) {
+    private var totalPlaced = 0
+    private var lastCenter: Vector3? = null
+
+    /** 与上一次摆放的最小间距，避免两组叠在一起。 */
+    fun farEnough(center: Vector3, minDistance: Float): Boolean {
+        val last = lastCenter ?: return true
+        val dx = center.x - last.x
+        val dy = center.y - last.y
+        val dz = center.z - last.z
+        return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz) >= minDistance
+    }
+
+    suspend fun place(
+        parent: Entity,
+        surfacePoint: Vector3,
+        normal: Vector3,
+        targetHeight: Float,
+        seed: Int,
+    ): Boolean {
+        if (totalPlaced >= maxTotal) return false
+        totalPlaced++
+        val root = withContext(Dispatchers.IO) {
+            runCatching { Entity.load(assetPath) }.getOrNull()
+        } ?: run { totalPlaced--; return false }
+
+        parent.addChild(root)
+        val t = root.components[TransformComponent::class.java] ?: run {
+            totalPlaced--
+            return false
         }
+        val rnd = Random(seed)
+        val raw = runCatching { root.getVisualBounds(null) }.getOrNull()
+        val rawH = raw?.size?.y ?: 0f
+        val scale = if (rawH > 1e-4f) targetHeight / rawH else 1f
+        t.setScaleVector(Vector3(scale, scale, scale))
+        t.setEulerAngles(eulerForNormal(normal, rnd.nextFloat() * 360f))
+
+        val b = runCatching { root.getVisualBounds(null) }.getOrNull()
+        val halfH = ((b?.size?.y ?: 0f) * 0.5f).coerceAtLeast(0.001f)
+        val desired = surfacePoint + normal * (halfH * 0.8f)
+        t.setPosition(if (b != null) t.position + (desired - b.center) else desired)
+
+        if (tint != null) tintTree(root, tint)
+        lastCenter = surfacePoint
+        android.util.Log.i(
+            "CRYSTAL",
+            "bunch placed ${if (tint == null) "original" else "tinted"} total=$totalPlaced " +
+                "scale=$scale halfH=$halfH pos=$desired",
+        )
+        return true
+    }
+
+    /** 递归给所有 PBR 材质套上目标颜色（baseColor 会与贴图相乘，保留纹理）。 */
+    private fun tintTree(root: Entity, color: Color4) {
+        fun walk(node: Entity) {
+            runCatching {
+                node.components[com.pico.spatial.core.ecs.ModelComponent::class.java]
+                    ?.materials
+                    ?.forEach { m ->
+                        (m as? com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial)?.apply {
+                            setBaseColor(color)
+                            setEmissiveColor(
+                                Color4(color.red * 0.35f, color.green * 0.35f, color.blue * 0.35f, 1f),
+                            )
+                        }
+                    }
+            }
+            node.getChildren().forEach { walk(it) }
+        }
+        walk(root)
     }
 }

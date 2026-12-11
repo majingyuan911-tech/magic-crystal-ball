@@ -194,6 +194,13 @@ private class MeshRoom {
     private var decorCrystals = 0
     private val clusterCenters = ArrayList<Vector3>()
     private val crystals = CrystalDecor(maxTotal = 6, maxClusters = 2)
+    private val plainBunch = CrystalBunchDecor("asset://models/Crystal2.usdz", null, maxTotal = 1)
+    private val redBunch = CrystalBunchDecor(
+        "asset://models/Crystal2.usdz",
+        com.pico.spatial.core.math.Color4(0.95f, 0.14f, 0.12f, 1f),
+        maxTotal = 1,
+    )
+    private var decorBunches = 0
 
     /** 最薄的轴就是表面法线方向；水平面用上下，竖直面朝房间中心。 */
     private fun surfaceNormal(size: Vector3, center: Vector3): Vector3 {
@@ -280,6 +287,43 @@ private class MeshRoom {
             // 跳过天花板附近：倒挂的水晶看起来像碎片
             val isCeiling = center.y > 1.75f
             if (!isCeiling) {
+                val normal = surfaceNormal(boxSize, center)
+                val seed = anchor.anchorUUID.hashCode()
+
+                // 成束水晶 Crystal2：一组原色、一组红色，两组至少隔 2m
+                // 成束水晶 Crystal2：先放原色那组，成功后在 1.5m 外立刻放红色那组
+                if (decorBunches == 0) {
+                    val okPlain = plainBunch.place(
+                        parent = root,
+                        surfacePoint = center,
+                        normal = normal,
+                        targetHeight = 0.34f,
+                        seed = seed,
+                    )
+                    if (okPlain) {
+                        decorBunches++
+                        android.util.Log.i("CRYSTAL", "bunch #1 original placed")
+                        val tangent = if (kotlin.math.abs(normal.y) > 0.7f) {
+                            Vector3(1f, 0f, 0f)
+                        } else {
+                            Vector3(-normal.z, 0f, normal.x)
+                        }
+                        val redOk = redBunch.place(
+                            parent = root,
+                            surfacePoint = center + tangent * 1.5f,
+                            normal = normal,
+                            targetHeight = 0.30f,
+                            seed = seed + 17,
+                        )
+                        if (redOk) {
+                            decorBunches++
+                            android.util.Log.i("CRYSTAL", "bunch #2 red placed")
+                        } else {
+                            android.util.Log.i("CRYSTAL", "red bunch failed")
+                        }
+                    }
+                }
+
                 // 簇与簇之间至少隔 1.5m，避免满屋子都是
                 val tooClose = clusterCenters.any { c ->
                     val dx = c.x - center.x
@@ -288,12 +332,11 @@ private class MeshRoom {
                     kotlin.math.sqrt(dx * dx + dy * dy + dz * dz) < 1.5f
                 }
                 if (!tooClose) {
-                    val normal = surfaceNormal(boxSize, center)
                     val placed = crystals.placeCluster(
                         parent = root,
                         surfacePoint = center,
                         normal = normal,
-                        seed = anchor.anchorUUID.hashCode(),
+                        seed = seed,
                     )
                     if (placed > 0) {
                         decorCrystals++
