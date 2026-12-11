@@ -110,28 +110,26 @@ class AmbientMagic(
         android.util.Log.i("MRBALL", "ambient dust dots=${dots.size}")
     }
 
-    /** 人移动超过阈值就重新在身周 0.9–3.0m 撒一遍，旧的直接复用（不新增实体）。 */
+    /** 人移动超过阈值就重新在身周撒一遍，旧的复用（不新增实体）。 */
     private fun reseed(center: Vector3) {
         for (d in dots) {
-            // 球面均匀采样，避免出现"某个方向没有光点"
-            val u = rnd.nextFloat() * 2f - 1f
+            // 水平方向：均匀方位角 + 半径按平方分布（近处更密）
             val theta = rnd.nextFloat() * 2f * PI.toFloat()
-            val rr = kotlin.math.sqrt(1f - u * u)
-            val dir = Vector3(rr * cos(theta), u, rr * sin(theta))
-            // 半径按平方分布，靠近身体的多一些
             val t = rnd.nextFloat()
             val radius = innerRadius + (outerRadius - innerRadius) * (t * t)
+            // 垂直方向：独立均匀分布在 0.5–2.5m，保证"上面也有"
+            val y = 0.5f + rnd.nextFloat() * 2.0f
             val p = Vector3(
-                center.x + dir.x * radius,
-                (center.y + dir.y * radius * 0.55f).coerceIn(0.35f, 2.4f),
-                center.z + dir.z * radius,
+                center.x + cos(theta) * radius,
+                y,
+                center.z + sin(theta) * radius,
             )
             d.pos = p
             d.vel = Vector3(0f, 0f, 0f)
             d.entity.components[TransformComponent::class.java]?.setPosition(p)
         }
         lastCenter = center
-        android.util.Log.i("MRBALL", "dust reseed around ${center}")
+        android.util.Log.i("MRBALL", "dust reseed around ${center} yRange=0.5..2.5")
     }
 
     fun update(dt: Float, time: Float, palms: List<Vector3>) {
@@ -176,7 +174,7 @@ class AmbientMagic(
                     d.vel = d.vel * 0.2f
                 }
             }
-            d.pos = Vector3(d.pos.x, d.pos.y.coerceIn(0.3f, 2.5f), d.pos.z)
+            d.pos = Vector3(d.pos.x, d.pos.y.coerceIn(0.45f, 2.55f), d.pos.z)
 
             val breath = sin(time * d.pulseSpeed + d.phase)
             val scale = d.baseScale * (1f + 0.35f * breath)

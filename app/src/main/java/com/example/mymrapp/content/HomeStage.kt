@@ -69,7 +69,7 @@ private const val PALM_UP_DOT = 0.55f          // 掌心法线与世界上方向
 private const val PINCH_GRAB = 0.85f
 private const val PINCH_RELEASE = 0.45f
 private const val MAX_BALLS = 6
-private const val MAX_CRYSTALS = 2
+private const val MAX_CRYSTALS = 1
 
 /** 按类型把组件挂到实体上（ComponentSet 的 set 在 Kotlin 侧用类型索引最稳）。 */
 private inline fun <reified T : Component> Entity.setComponent(component: T) {
@@ -193,7 +193,7 @@ private class MeshRoom {
     private var subscription: Cancellable? = null
     private var decorCrystals = 0
     private val clusterCenters = ArrayList<Vector3>()
-    private val crystals = CrystalDecor(maxTotal = 6)
+    private val crystals = CrystalDecor(maxTotal = 6, maxClusters = 2)
 
     /** 最薄的轴就是表面法线方向；水平面用上下，竖直面朝房间中心。 */
     private fun surfaceNormal(size: Vector3, center: Vector3): Vector3 {
@@ -279,7 +279,7 @@ private class MeshRoom {
             val center = anchor.transform.position
             // 跳过天花板附近：倒挂的水晶看起来像碎片
             val isCeiling = center.y > 1.75f
-            if (decorCrystals < MAX_CRYSTALS && !isCeiling) {
+            if (!isCeiling) {
                 // 簇与簇之间至少隔 1.5m，避免满屋子都是
                 val tooClose = clusterCenters.any { c ->
                     val dx = c.x - center.x

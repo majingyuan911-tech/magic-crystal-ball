@@ -21,8 +21,10 @@ import kotlin.random.Random
 class CrystalDecor(
     private val assetPath: String = "asset://models/Crystal.usdz",
     private val maxTotal: Int = 6,
+    private val maxClusters: Int = 2,
 ) {
     private var totalPlaced = 0
+    private var clustersPlaced = 0
 
     /** 返回加载后的根实体；只保留 candidates[keepIndex] 可见。 */
     private suspend fun loadOne(keepIndex: Int): Pair<Entity, Entity>? =
@@ -81,6 +83,9 @@ class CrystalDecor(
         normal: Vector3,
         seed: Int,
     ): Int {
+        // 先占簇位再挂起：避免多个协程同时通过检查
+        if (clustersPlaced >= maxClusters) return 0
+        clustersPlaced++
         val rnd = Random(seed)
         val clusterSize = 2 + rnd.nextInt(2) // 2~3 颗
         // 表面内的两个切向量，用来在平面上散开
@@ -128,8 +133,10 @@ class CrystalDecor(
     ): Boolean {
         val rnd = Random(seed)
         val variant = rnd.nextInt(3)
+        // 先占位再挂起，否则并发时上限会失效
         if (totalPlaced >= maxTotal) return false
-        val loaded = loadOne(variant) ?: return false
+        totalPlaced++
+        val loaded = loadOne(variant) ?: run { totalPlaced--; return false }
         val root = loaded.first
         val keep = loaded.second
         parent.addChild(root)
@@ -162,11 +169,10 @@ class CrystalDecor(
         }
 
         val finalBounds = runCatching { keep.getVisualBounds(null) }.getOrNull()
-        totalPlaced++
         android.util.Log.i(
             "CRYSTAL",
-            "placed variant=$variant scale=$scale halfH=$halfHeight target=$desired " +
-                "finalCenter=${finalBounds?.center} size=${finalBounds?.size}",
+            "placed total=$totalPlaced/$maxTotal variant=$variant scale=$scale halfH=$halfHeight " +
+                "target=$desired finalCenter=${finalBounds?.center} size=${finalBounds?.size}",
         )
         return true
     }
