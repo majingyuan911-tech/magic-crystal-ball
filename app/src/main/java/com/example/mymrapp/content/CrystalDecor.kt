@@ -31,15 +31,11 @@ class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz"
                 return@let null
             }
             val keep = candidates[keepIndex % candidates.size]
-            root.enabled = false
-            root.enabled = true
-            // 只显示被选中的那颗
-            runCatching {
-                walk(root) { node -> node.enabled = (node === keep) || isAncestorOf(root, node, keep) }
-            }
+            // 只关掉"另外两颗水晶"这一层的兄弟节点，绝不要动 keep 自己的子树
+            candidates.forEach { node -> node.enabled = (node === keep) }
             android.util.Log.i(
                 "CRYSTAL",
-                "candidates=${candidates.size} keep=${keep.getName()}",
+                "candidates=${candidates.size} keep=${keep.getName()} enabled=${candidates.count { it.enabled }}",
             )
             root to keep
         }
@@ -105,14 +101,24 @@ class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz"
         val euler = eulerForNormal(normal, spin)
         t.setEulerAngles(euler)
 
-        // 缩放后重新取包围盒，按底面半高沿法线抬升，保证底面贴住平面
-        val scaled = runCatching { keep.getVisualBounds(null) }.getOrNull()
-        val halfHeight = ((scaled?.size?.y ?: 0f) * 0.5f).coerceAtLeast(0.001f)
-        t.setPosition(surfacePoint + normal * halfHeight)
+        // 旋转 + 缩放后，按"水晶实际包围盒中心"把模型挪到目标落点。
+        // 直接 setPosition 不可靠：模型内部节点可能带几米的偏移。
+        val b1 = runCatching { keep.getVisualBounds(null) }.getOrNull()
+        val halfHeight = ((b1?.size?.y ?: 0f) * 0.5f).coerceAtLeast(0.001f)
+        val desired = surfacePoint + normal * halfHeight
+        val cur = t.position
+        if (b1 != null) {
+            val delta = desired - b1.center
+            t.setPosition(cur + delta)
+        } else {
+            t.setPosition(desired)
+        }
 
+        val finalBounds = runCatching { keep.getVisualBounds(null) }.getOrNull()
         android.util.Log.i(
             "CRYSTAL",
-            "placed variant=$variant scale=$scale halfH=$halfHeight pos=${surfacePoint + normal * halfHeight}",
+            "placed variant=$variant scale=$scale halfH=$halfHeight target=$desired " +
+                "finalCenter=${finalBounds?.center} size=${finalBounds?.size}",
         )
         return true
     }

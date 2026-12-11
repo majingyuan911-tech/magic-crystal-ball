@@ -274,11 +274,13 @@ private class MeshRoom {
         entities[key] = entity
         root.addChild(entity)
         runCatching {
-            if (decorCrystals < MAX_CRYSTALS) {
-                val boxSize = anchor.boundingBoxSize
-                val center = anchor.transform.position
+            val boxSize = anchor.boundingBoxSize
+            val center = anchor.transform.position
+            // 跳过天花板附近：倒挂的水晶看起来像碎片
+            val isCeiling = center.y > 1.75f
+            if (decorCrystals < MAX_CRYSTALS && !isCeiling) {
                 val normal = surfaceNormal(boxSize, center)
-                val targetHeight = 0.09f + (anchor.anchorUUID.hashCode() and 0x7f) / 127f * 0.10f
+                val targetHeight = 0.18f + (anchor.anchorUUID.hashCode() and 0x7f) / 127f * 0.12f
                 val placed = crystals.place(
                     parent = root,
                     surfacePoint = center,
@@ -288,7 +290,7 @@ private class MeshRoom {
                 )
                 if (placed) {
                     decorCrystals++
-                    android.util.Log.i("CRYSTAL", "placed ${decorCrystals}/${MAX_CRYSTALS}")
+                    android.util.Log.i("CRYSTAL", "placed ${decorCrystals}/${MAX_CRYSTALS} normal=$normal")
                 }
             }
         }
@@ -432,19 +434,6 @@ class BallWorld {
                     ball.lastPalmHit = now
                 }
             }
-        }
-
-        // 5. 无手部追踪数据时（模拟器/未授权）自动出球，便于验证物理与网格反弹
-        if (leftPose == null && rightPose == null && pinch == null) {
-            if (now - autoDemoNs > 2_000_000_000L) {
-                autoDemoNs = now
-                if (now - lastSpawnNs > 1_500_000_000L) {
-                    spawnBall(at = Vector3(0f, 1.35f, 0.55f))
-                    lastSpawnNs = now
-                }
-            }
-        } else {
-            autoDemoNs = now
         }
 
         // 手腕护腕跟随
