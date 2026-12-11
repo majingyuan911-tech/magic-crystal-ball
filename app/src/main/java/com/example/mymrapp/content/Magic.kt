@@ -47,100 +47,135 @@ fun glassMaterial(color: Color4, opacity: Float): Material =
     }
 
 /**
- * 空气里的魔法尘埃：使用 SDK 原生粒子组件（自发光加法混合），不使用任何贴图。
- * - 多组发射器分布在房间不同位置，粒子缓慢上浮/飘散
- * - 每颗粒子自带生命周期，颜色从色板取，天然有淡入淡出
- * - 手靠近时把最近的发射器挪到掌心，形成"手周围气流搅动尘埃"的效果
+ * 空气里的魔法尘埃：每一颗都是独立可控的发光点（加法混合 + 纯自发光，无贴图）。
+ * 相比内置粒子系统的优势：逐颗控制位置/大小/亮度，才能做"呼吸"和"被手吹走"。
+ * - 分布用黄金角螺旋铺开，避免聚成一坨
+ * - 呼吸：尺寸与自发光强度按正弦起伏，每颗相位不同
+ * - 漂浮：低频随机游走 + 阻尼
+ * - 气流：手掌附近沿外法向推开，离开后慢慢停住
  */
 class AmbientMagic(
-    private val emitterCount: Int = 5,
+    private val count: Int = 44,
     private val radiusXZ: Float = 1.5f,
     private val height: Float = 2.0f,
 ) {
     val root = Entity()
     var cameraEntity: Entity? = null
 
-    private class Emitter(
+    private class Dot(
         val entity: Entity,
-        val component: ParticleComponent,
-        val home: Vector3,
+        val material: PhysicallyBasedMaterial,
+        val color: Color4,
+        var pos: Vector3,
+        var vel: Vector3,
+        val phase: Float,
+        val pulseSpeed: Float,
+        val baseScale: Float,
     )
 
-    private val emitters = ArrayList<Emitter>(emitterCount)
-    private var handEmitter: Emitter? = null
+    private val dots = ArrayList<Dot>(count)
 
     fun build() {
-        if (emitters.isNotEmpty()) return
+        if (dots.isNotEmpty()) return
         val rnd = Random(2026)
-        repeat(emitterCount) { i ->
-            val angle = rnd.nextFloat() * 2f * PI.toFloat()
-            val dist = 0.35f + rnd.nextFloat() * radiusXZ
-            val home = Vector3(
-                cos(angle) * dist,
-                0.9f + rnd.nextFloat() * (height - 0.9f),
-                sin(angle) * dist,
-            )
-            val comp = ParticleComponent().apply {
-                birthRate = 14f
-                lifetime = 9f
-                startSize = 0.035f
-                startSpeed = 0.035f
-                emitSpreadingAngle = 180f
-                maxParticleCount = 120
-                blendingMode = ParticleBlendingMode.ADDITIVE
-                val c = MAGIC_PALETTE[i % MAGIC_PALETTE.size]
-                startColor = ParticleColorVaryingProperty(
-                    ParticleVaryingPropertyType.CONSTANT,
-                    c,
-                    c,
-                )
+        val unitSphere = MeshResource.createSphere(1f)
+        val golden = 2.3999632f
+
+        repeat(count) { i ->
+            val color = MAGIC_PALETTE[i % MAGIC_PALETTE.size]
+            val material = PhysicallyBasedMaterial.create(BlendingMode.ADD).apply {
+                setBaseColor(Color4(color.red * 0.25f, color.green * 0.25f, color.blue * 0.25f, 1f))
+                setEmissiveColor(Color4(color.red, color.green, color.blue, 1f))
+                setRoughness(1f)
+                setMetallic(0f)
             }
-            val entity = Entity().apply {
-                setName("dust_emitter_$i")
-                components[TransformComponent::class.java]?.position = home
-                setComponentLocal(comp)
+            val entity = ModelEntity(unitSphere, material).apply { setName("dust_dot_$i") }
+
+            // 黄金角螺旋：均匀铺满一个圆柱体，不会挤在一起
+            val angle = i * golden
+            val r = radiusXZ * kotlin.math.sqrt((i + 0.5f) / count)
+            val y = 0.75f + (height - 0.75f) * ((i * 0.618f) % 1f)
+            val pos = Vector3(cos(angle) * r, y, sin(angle) * r)
+
+            val baseScale = 0.006f + rnd.nextFloat() * 0.006f
+            entity.components[TransformComponent::class.java]?.apply {
+                setPosition(pos)
+                setScaleVector(Vector3(baseScale, baseScale, baseScale))
             }
             root.addChild(entity)
-            emitters.add(Emitter(entity, comp, home))
+            dots.add(
+                Dot(
+                    entity = entity,
+                    material = material,
+                    color = color,
+                    pos = pos,
+                    vel = Vector3(0f, 0f, 0f),
+                    phase = rnd.nextFloat() * 2f * PI.toFloat(),
+                    pulseSpeed = 0.5f + rnd.nextFloat() * 1.2f,
+                    baseScale = baseScale,
+                ),
+            )
         }
-        android.util.Log.i("MRBALL", "ambient particle emitters=${emitters.size}")
+        android.util.Log.i("MRBALL", "ambient dust dots=${dots.size}")
     }
 
     fun update(dt: Float, time: Float, palms: List<Vector3>) {
-        if (emitters.isEmpty()) return
-        // 让最近的一个发射器跟着手掌走：手一动，尘埃就像被气流搅起来
-        val palm = palms.firstOrNull()
-        if (palm != null) {
-            val target = emitters.minByOrNull { e ->
-                val p = e.entity.components[TransformComponent::class.java]?.position ?: e.home
-                distance(p, palm)
+        if (dots.isEmpty()) return
+        for (d in dots) {
+            // 低频漂移，路径平滑不重复
+            val wander = Vector3(
+                sin(time * 0.29f + d.phase),
+                sin(time * 0.37f + d.phase * 1.6f) * 0.5f,
+                cos(time * 0.26f + d.phase * 0.7f),
+            )
+            d.vel = d.vel + wander * (0.045f * dt)
+
+            // 手掌气流：沿远离手掌的方向推开
+            for (palm in palms) {
+                val dx = d.pos.x - palm.x
+                val dy = d.pos.y - palm.y
+                val dz = d.pos.z - palm.z
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                if (dist < AIRFLOW_RADIUS && dist > 1e-4f) {
+                    val push = 1f - dist / AIRFLOW_RADIUS
+                    val k = push * 2.4f * dt / dist
+                    d.vel = d.vel + Vector3(dx * k, dy * k, dz * k)
+                }
             }
-            if (target != null) {
-                target.entity.components[TransformComponent::class.java]?.position = palm
-                target.component.birthRate = 26f
-                handEmitter = target
+
+            d.vel = d.vel * (1f - 1.1f * dt)
+            d.pos = d.pos + d.vel * dt
+
+            // 软边界
+            val r = kotlin.math.sqrt(d.pos.x * d.pos.x + d.pos.z * d.pos.z)
+            val maxR = radiusXZ * 1.2f
+            if (r > maxR) {
+                val k = maxR / r
+                d.pos = Vector3(d.pos.x * k, d.pos.y, d.pos.z * k)
             }
-        } else {
-            handEmitter?.let { e ->
-                e.entity.components[TransformComponent::class.java]?.position = e.home
-                e.component.birthRate = 14f
-                handEmitter = null
+            d.pos = Vector3(d.pos.x, d.pos.y.coerceIn(0.2f, height * 1.1f), d.pos.z)
+
+            // 呼吸：尺寸与亮度同步起伏
+            val breath = sin(time * d.pulseSpeed + d.phase)
+            val scale = d.baseScale * (1f + 0.35f * breath)
+            val glow = 0.75f + 0.45f * breath
+            d.material.setEmissiveColor(
+                Color4(
+                    (d.color.red * glow).coerceIn(0f, 1f),
+                    (d.color.green * glow).coerceIn(0f, 1f),
+                    (d.color.blue * glow).coerceIn(0f, 1f),
+                    1f,
+                ),
+            )
+            d.entity.components[TransformComponent::class.java]?.apply {
+                setPosition(d.pos)
+                setScaleVector(Vector3(scale, scale, scale))
             }
-        }
-        // 其余发射器轻微起伏，避免看起来完全静止
-        for ((i, e) in emitters.withIndex()) {
-            if (e === handEmitter) continue
-            val bob = sin(time * 0.35f + i * 1.7f) * 0.06f
-            e.entity.components[TransformComponent::class.java]?.position =
-                Vector3(e.home.x, e.home.y + bob, e.home.z)
         }
     }
 
-    private fun distance(a: Vector3, b: Vector3): Float {
-        val dx = a.x - b.x
-        val dy = a.y - b.y
-        val dz = a.z - b.z
-        return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+    private companion object {
+        const val AIRFLOW_RADIUS = 0.45f
     }
 }
 
