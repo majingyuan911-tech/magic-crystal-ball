@@ -1,8 +1,13 @@
 package com.example.mymrapp.content
 
+import com.pico.spatial.core.ecs.Component
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.LoadType
 import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.ParticleComponent
+import com.pico.spatial.core.ecs.particle.ParticleBlendingMode
+import com.pico.spatial.core.ecs.particle.ParticleColorVaryingProperty
+import com.pico.spatial.core.ecs.particle.ParticleVaryingPropertyType
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.Material
@@ -16,6 +21,11 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+
+/** 按类型挂组件（本文件的私有辅助，避免和其他文件里的同名扩展冲突）。 */
+private inline fun <reified T : Component> Entity.setComponentLocal(component: T) {
+    components[T::class.java] = component
+}
 
 /** 魔法色板：冰蓝 / 品红 / 翠绿 / 琥珀 / 紫罗兰 / 珊瑚 */val MAGIC_PALETTE = listOf(
     Color4(0.36f, 0.86f, 1.00f, 1f),
@@ -37,141 +47,100 @@ fun glassMaterial(color: Color4, opacity: Float): Material =
     }
 
 /**
- * 空气里的光斑尘埃：朝向镜头的发光面片，而不是反光球体。
- * - 呼吸：尺寸与亮度按正弦缓慢起伏，每颗相位不同
- * - 漂浮：随机游走 + 阻尼，路径与速度各不相同
- * - 手经过：沿手掌向外的方向被"气流"带走
+ * 空气里的魔法尘埃：使用 SDK 原生粒子组件（自发光加法混合），不使用任何贴图。
+ * - 多组发射器分布在房间不同位置，粒子缓慢上浮/飘散
+ * - 每颗粒子自带生命周期，颜色从色板取，天然有淡入淡出
+ * - 手靠近时把最近的发射器挪到掌心，形成"手周围气流搅动尘埃"的效果
  */
 class AmbientMagic(
-    private val count: Int = 34,
-    private val radiusXZ: Float = 1.45f,
+    private val emitterCount: Int = 5,
+    private val radiusXZ: Float = 1.5f,
     private val height: Float = 2.0f,
 ) {
     val root = Entity()
     var cameraEntity: Entity? = null
 
-    private class Spot(
+    private class Emitter(
         val entity: Entity,
-        val material: PhysicallyBasedMaterial,
-        var pos: Vector3,
-        var vel: Vector3,
-        val phase: Float,
-        val pulseSpeed: Float,
-        val baseScale: Float,
+        val component: ParticleComponent,
+        val home: Vector3,
     )
 
-    private val spots = ArrayList<Spot>(count)
+    private val emitters = ArrayList<Emitter>(emitterCount)
+    private var handEmitter: Emitter? = null
 
     fun build() {
-        if (spots.isNotEmpty()) return
+        if (emitters.isNotEmpty()) return
         val rnd = Random(2026)
-        // 极薄的方片用来承载光斑贴图；厚度保留一点，避免单面朝向被裁掉
-        val quad = MeshResource.createBox(Vector3(1f, 1f, 0.004f), 0f)
-        val tex = runCatching {
-            TextureResource.load("mote_glow.png", LoadType.FROM_ASSETS)
-        }.onFailure {
-            android.util.Log.i("MRBALL", "mote texture failed: ${it.message}")
-        }.getOrNull()
-
-        repeat(count) { i ->
-            val color = MAGIC_PALETTE[i % MAGIC_PALETTE.size]
-            val material = PhysicallyBasedMaterial.create(BlendingMode.ADD).apply {
-                setBaseColor(Color4(color.red, color.green, color.blue, 1f))
-                setOpacity(0.9f)
-                setRoughness(1f)
-                setMetallic(0f)
-                if (tex != null) setBaseColorTexture(tex)
-            }
-            // 十字交叉双面片：不依赖朝向计算，从任何角度看都有一面正对镜头
-            val spotEntity = Entity().apply { setName("light_spot_$i") }
-            val front = ModelEntity(quad, material).apply { setName("light_spot_${i}_a") }
-            val side = ModelEntity(quad, material).apply {
-                setName("light_spot_${i}_b")
-                components[TransformComponent::class.java]?.setEulerAngles(EulerAngles(0f, PI.toFloat() / 2f, 0f))
-            }
-            spotEntity.addChild(front)
-            spotEntity.addChild(side)
-            val entity = spotEntity
+        repeat(emitterCount) { i ->
             val angle = rnd.nextFloat() * 2f * PI.toFloat()
-            val dist = 0.4f + rnd.nextFloat() * radiusXZ
-            val pos = Vector3(
+            val dist = 0.35f + rnd.nextFloat() * radiusXZ
+            val home = Vector3(
                 cos(angle) * dist,
-                0.8f + rnd.nextFloat() * (height - 0.8f),
+                0.9f + rnd.nextFloat() * (height - 0.9f),
                 sin(angle) * dist,
             )
-            val baseScale = 0.035f + rnd.nextFloat() * 0.045f
-            entity.components[TransformComponent::class.java]?.apply {
-                setPosition(pos)
-                setScaleVector(Vector3(baseScale, baseScale, 1f))
+            val comp = ParticleComponent().apply {
+                birthRate = 14f
+                lifetime = 9f
+                startSize = 0.035f
+                startSpeed = 0.035f
+                emitSpreadingAngle = 180f
+                maxParticleCount = 120
+                blendingMode = ParticleBlendingMode.ADDITIVE
+                val c = MAGIC_PALETTE[i % MAGIC_PALETTE.size]
+                startColor = ParticleColorVaryingProperty(
+                    ParticleVaryingPropertyType.CONSTANT,
+                    c,
+                    c,
+                )
+            }
+            val entity = Entity().apply {
+                setName("dust_emitter_$i")
+                components[TransformComponent::class.java]?.position = home
+                setComponentLocal(comp)
             }
             root.addChild(entity)
-            spots.add(
-                Spot(
-                    entity = entity,
-                    material = material,
-                    pos = pos,
-                    vel = Vector3(0f, 0f, 0f),
-                    phase = rnd.nextFloat() * 2f * PI.toFloat(),
-                    pulseSpeed = 0.6f + rnd.nextFloat() * 1.4f,
-                    baseScale = baseScale,
-                ),
-            )
+            emitters.add(Emitter(entity, comp, home))
         }
+        android.util.Log.i("MRBALL", "ambient particle emitters=${emitters.size}")
     }
 
     fun update(dt: Float, time: Float, palms: List<Vector3>) {
-        if (spots.isEmpty()) return
-        val camPos = cameraEntity?.components[TransformComponent::class.java]?.position
-
-        for (s in spots) {
-            // 随机游走：三条不同频率的正弦，形成不重复的漂浮路径
-            val wobble = Vector3(
-                sin(time * 0.63f + s.phase),
-                sin(time * 0.81f + s.phase * 1.7f) * 0.55f,
-                cos(time * 0.57f + s.phase * 0.8f),
-            )
-            s.vel = s.vel + wobble * (0.05f * dt)
-
-            // 手掌附近的气流：把手边的光斑推开
-            for (palm in palms) {
-                val d = s.pos - palm
-                val dist = d.length()
-                if (dist < AIRFLOW_RADIUS && dist > 1e-4f) {
-                    val push = 1f - dist / AIRFLOW_RADIUS
-                    s.vel = s.vel + d.normalizeSafe() * (push * 2.2f * dt)
-                }
+        if (emitters.isEmpty()) return
+        // 让最近的一个发射器跟着手掌走：手一动，尘埃就像被气流搅起来
+        val palm = palms.firstOrNull()
+        if (palm != null) {
+            val target = emitters.minByOrNull { e ->
+                val p = e.entity.components[TransformComponent::class.java]?.position ?: e.home
+                distance(p, palm)
             }
-
-            // 阻尼，避免越吹越快
-            s.vel = s.vel * (1f - 0.9f * dt)
-            s.pos = s.pos + s.vel * dt
-
-            // 软性边界，跑远了拉回来
-            val r = kotlin.math.sqrt(s.pos.x * s.pos.x + s.pos.z * s.pos.z)
-            if (r > radiusXZ * 1.15f) {
-                val k = (radiusXZ * 1.15f) / r
-                s.pos = Vector3(s.pos.x * k, s.pos.y, s.pos.z * k)
-                s.vel = s.vel * 0.3f
+            if (target != null) {
+                target.entity.components[TransformComponent::class.java]?.position = palm
+                target.component.birthRate = 26f
+                handEmitter = target
             }
-            if (s.pos.y < 0.15f || s.pos.y > height * 1.15f) {
-                s.pos = Vector3(s.pos.x, s.pos.y.coerceIn(0.15f, height * 1.15f), s.pos.z)
-                s.vel = Vector3(s.vel.x, 0f, s.vel.z)
+        } else {
+            handEmitter?.let { e ->
+                e.entity.components[TransformComponent::class.java]?.position = e.home
+                e.component.birthRate = 14f
+                handEmitter = null
             }
-
-            // 呼吸：尺寸与亮度一起起伏
-            val breath = sin(time * s.pulseSpeed + s.phase)
-            val scale = s.baseScale * (1f + 0.28f * breath)
-            val opacity = (0.72f + 0.28f * breath).coerceIn(0.35f, 1f)
-            s.material.setOpacity(opacity)
-
-            val t = s.entity.components[TransformComponent::class.java] ?: continue
-            t.setPosition(s.pos)
-            t.setScaleVector(Vector3(scale, scale, scale))
+        }
+        // 其余发射器轻微起伏，避免看起来完全静止
+        for ((i, e) in emitters.withIndex()) {
+            if (e === handEmitter) continue
+            val bob = sin(time * 0.35f + i * 1.7f) * 0.06f
+            e.entity.components[TransformComponent::class.java]?.position =
+                Vector3(e.home.x, e.home.y + bob, e.home.z)
         }
     }
 
-    private companion object {
-        const val AIRFLOW_RADIUS = 0.42f
+    private fun distance(a: Vector3, b: Vector3): Float {
+        val dx = a.x - b.x
+        val dy = a.y - b.y
+        val dz = a.z - b.z
+        return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
     }
 }
 
