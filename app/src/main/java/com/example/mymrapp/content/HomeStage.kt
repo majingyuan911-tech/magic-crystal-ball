@@ -69,7 +69,7 @@ private const val PALM_UP_DOT = 0.55f          // 掌心法线与世界上方向
 private const val PINCH_GRAB = 0.85f
 private const val PINCH_RELEASE = 0.45f
 private const val MAX_BALLS = 6
-private const val MAX_CRYSTALS = 6
+private const val MAX_CRYSTALS = 8
 
 /** 按类型把组件挂到实体上（ComponentSet 的 set 在 Kotlin 侧用类型索引最稳）。 */
 private inline fun <reified T : Component> Entity.setComponent(component: T) {
@@ -192,6 +192,21 @@ private class MeshRoom {
     private val entities = HashMap<Any, Entity>()
     private var subscription: Cancellable? = null
     private var decorCrystals = 0
+    private val crystals = CrystalDecor()
+
+    /** 最薄的轴就是表面法线方向；水平面用上下，竖直面朝房间中心。 */
+    private fun surfaceNormal(size: Vector3, center: Vector3): Vector3 {
+        val ax = size.x
+        val ay = size.y
+        val az = size.z
+        if (ay <= ax && ay <= az) {
+            return if (center.y < 1.0f) Vector3(0f, 1f, 0f) else Vector3(0f, -1f, 0f)
+        }
+        if (ax <= az) {
+            return Vector3(if (center.x > 0f) -1f else 1f, 0f, 0f)
+        }
+        return Vector3(0f, 0f, if (center.z > 0f) -1f else 1f)
+    }
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
     fun start() {
@@ -259,19 +274,22 @@ private class MeshRoom {
         entities[key] = entity
         root.addChild(entity)
         runCatching {
-            // 全局预算：房间内最多 6 颗水晶，只做零星点缀
-            val crystals = when {
-                decorCrystals >= MAX_CRYSTALS -> 0
-                else -> minOf(1, MAX_CRYSTALS - decorCrystals).also { decorCrystals += it }
-            }
-            if (crystals > 0) {
-                decorateWall(
-                    root,
-                    anchor.transform.position,
-                    anchor.boundingBoxSize,
-                    anchor.anchorUUID.hashCode(),
-                    crystalCount = crystals,
+            if (decorCrystals < MAX_CRYSTALS) {
+                val boxSize = anchor.boundingBoxSize
+                val center = anchor.transform.position
+                val normal = surfaceNormal(boxSize, center)
+                val targetHeight = 0.09f + (anchor.anchorUUID.hashCode() and 0x7f) / 127f * 0.10f
+                val placed = crystals.place(
+                    parent = root,
+                    surfacePoint = center,
+                    normal = normal,
+                    targetHeight = targetHeight,
+                    seed = anchor.anchorUUID.hashCode(),
                 )
+                if (placed) {
+                    decorCrystals++
+                    android.util.Log.i("CRYSTAL", "placed ${decorCrystals}/${MAX_CRYSTALS}")
+                }
             }
         }
         android.util.Log.i("MRBALL", "mesh collider added, total=${entities.size}")
