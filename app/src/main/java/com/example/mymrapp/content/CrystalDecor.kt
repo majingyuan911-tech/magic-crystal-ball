@@ -69,6 +69,47 @@ class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz"
     }
 
     /**
+     * 成簇摆放：真实水晶很少单独出现，2–3 颗挤在一起、大小各不相同才自然。
+     */
+    suspend fun placeCluster(
+        parent: Entity,
+        surfacePoint: Vector3,
+        normal: Vector3,
+        seed: Int,
+    ): Int {
+        val rnd = Random(seed)
+        val clusterSize = 2 + rnd.nextInt(2) // 2~3 颗
+        // 表面内的两个切向量，用来在平面上散开
+        val tangent = if (abs(normal.y) > 0.7f) {
+            Vector3(1f, 0f, 0f)
+        } else {
+            Vector3(-normal.z, 0f, normal.x)
+        }
+        val bitangent = Vector3(
+            normal.y * tangent.z - normal.z * tangent.y,
+            normal.z * tangent.x - normal.x * tangent.z,
+            normal.x * tangent.y - normal.y * tangent.x,
+        )
+        var placed = 0
+        repeat(clusterSize) { i ->
+            val spread = 0.06f + rnd.nextFloat() * 0.10f
+            val offset = tangent * ((rnd.nextFloat() - 0.5f) * 2f * spread) +
+                bitangent * ((rnd.nextFloat() - 0.5f) * 2f * spread)
+            // 大小随机：10–34cm
+            val height = 0.10f + rnd.nextFloat() * 0.24f
+            val ok = place(
+                parent = parent,
+                surfacePoint = surfacePoint + offset,
+                normal = normal,
+                targetHeight = height,
+                seed = seed + i * 7919,
+            )
+            if (ok) placed++
+        }
+        return placed
+    }
+
+    /**
      * 在 [parent] 上摆一颗水晶。
      * @param surfacePoint 平面上的落点（世界坐标）
      * @param normal 平面法线（单位向量，指向房间内侧）
@@ -105,7 +146,8 @@ class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz"
         // 直接 setPosition 不可靠：模型内部节点可能带几米的偏移。
         val b1 = runCatching { keep.getVisualBounds(null) }.getOrNull()
         val halfHeight = ((b1?.size?.y ?: 0f) * 0.5f).coerceAtLeast(0.001f)
-        val desired = surfacePoint + normal * halfHeight
+        // 稍微陷进表面 20%，避免"浮空"，看起来是长在墙/地上的
+        val desired = surfacePoint + normal * (halfHeight * 0.8f)
         val cur = t.position
         if (b1 != null) {
             val delta = desired - b1.center
@@ -115,6 +157,19 @@ class CrystalDecor(private val assetPath: String = "asset://models/Crystal.usdz"
         }
 
         val finalBounds = runCatching { keep.getVisualBounds(null) }.getOrNull()
+        // 材质：提高不透明度、降低粗糙度，让水晶更像实体玻璃而不是半透明碎片
+        runCatching {
+            walk(keep) { node ->
+                val mc = node.components[com.pico.spatial.core.ecs.ModelComponent::class.java]
+                mc?.materials?.forEach { m ->
+                    (m as? com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial)?.apply {
+                        setOpacity(0.92f)
+                        setRoughness(0.08f)
+                        setMetallic(0f)
+                    }
+                }
+            }
+        }
         android.util.Log.i(
             "CRYSTAL",
             "placed variant=$variant scale=$scale halfH=$halfHeight target=$desired " +

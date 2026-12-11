@@ -69,7 +69,7 @@ private const val PALM_UP_DOT = 0.55f          // 掌心法线与世界上方向
 private const val PINCH_GRAB = 0.85f
 private const val PINCH_RELEASE = 0.45f
 private const val MAX_BALLS = 6
-private const val MAX_CRYSTALS = 8
+private const val MAX_CRYSTALS = 3
 
 /** 按类型把组件挂到实体上（ComponentSet 的 set 在 Kotlin 侧用类型索引最稳）。 */
 private inline fun <reified T : Component> Entity.setComponent(component: T) {
@@ -280,17 +280,15 @@ private class MeshRoom {
             val isCeiling = center.y > 1.75f
             if (decorCrystals < MAX_CRYSTALS && !isCeiling) {
                 val normal = surfaceNormal(boxSize, center)
-                val targetHeight = 0.18f + (anchor.anchorUUID.hashCode() and 0x7f) / 127f * 0.12f
-                val placed = crystals.place(
+                val placed = crystals.placeCluster(
                     parent = root,
                     surfacePoint = center,
                     normal = normal,
-                    targetHeight = targetHeight,
                     seed = anchor.anchorUUID.hashCode(),
                 )
-                if (placed) {
+                if (placed > 0) {
                     decorCrystals++
-                    android.util.Log.i("CRYSTAL", "placed ${decorCrystals}/${MAX_CRYSTALS} normal=$normal")
+                    android.util.Log.i("CRYSTAL", "cluster #${decorCrystals} with $placed crystals normal=$normal")
                 }
             }
         }

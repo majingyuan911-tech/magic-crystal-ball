@@ -55,9 +55,9 @@ fun glassMaterial(color: Color4, opacity: Float): Material =
  * - 气流：手掌附近沿外法向推开，离开后慢慢停住
  */
 class AmbientMagic(
-    private val count: Int = 44,
-    private val radiusXZ: Float = 1.5f,
-    private val height: Float = 2.0f,
+    private val count: Int = 26,
+    private val innerRadius: Float = 0.9f,
+    private val outerRadius: Float = 3.0f,
 ) {
     val root = Entity()
     var cameraEntity: Entity? = null
@@ -74,13 +74,12 @@ class AmbientMagic(
     )
 
     private val dots = ArrayList<Dot>(count)
+    private var lastCenter: Vector3? = null
+    private val rnd = Random(2026)
 
     fun build() {
         if (dots.isNotEmpty()) return
-        val rnd = Random(2026)
         val unitSphere = MeshResource.createSphere(1f)
-        val golden = 2.3999632f
-
         repeat(count) { i ->
             val color = MAGIC_PALETTE[i % MAGIC_PALETTE.size]
             val material = PhysicallyBasedMaterial.create(BlendingMode.ADD).apply {
@@ -90,25 +89,17 @@ class AmbientMagic(
                 setMetallic(0f)
             }
             val entity = ModelEntity(unitSphere, material).apply { setName("dust_dot_$i") }
-
-            // 黄金角螺旋：均匀铺满一个圆柱体，不会挤在一起
-            val angle = i * golden
-            val r = radiusXZ * kotlin.math.sqrt((i + 0.5f) / count)
-            val y = 0.75f + (height - 0.75f) * ((i * 0.618f) % 1f)
-            val pos = Vector3(cos(angle) * r, y, sin(angle) * r)
-
-            val baseScale = 0.006f + rnd.nextFloat() * 0.006f
-            entity.components[TransformComponent::class.java]?.apply {
-                setPosition(pos)
-                setScaleVector(Vector3(baseScale, baseScale, baseScale))
-            }
+            val baseScale = 0.008f + rnd.nextFloat() * 0.008f
+            entity.components[TransformComponent::class.java]?.setScaleVector(
+                Vector3(baseScale, baseScale, baseScale),
+            )
             root.addChild(entity)
             dots.add(
                 Dot(
                     entity = entity,
                     material = material,
                     color = color,
-                    pos = pos,
+                    pos = Vector3(0f, 1.5f, 0f),
                     vel = Vector3(0f, 0f, 0f),
                     phase = rnd.nextFloat() * 2f * PI.toFloat(),
                     pulseSpeed = 0.5f + rnd.nextFloat() * 1.2f,
@@ -119,10 +110,39 @@ class AmbientMagic(
         android.util.Log.i("MRBALL", "ambient dust dots=${dots.size}")
     }
 
+    /** 人移动超过阈值就重新在身周 0.9–3.0m 撒一遍，旧的直接复用（不新增实体）。 */
+    private fun reseed(center: Vector3) {
+        for (d in dots) {
+            // 球面均匀采样，避免出现"某个方向没有光点"
+            val u = rnd.nextFloat() * 2f - 1f
+            val theta = rnd.nextFloat() * 2f * PI.toFloat()
+            val rr = kotlin.math.sqrt(1f - u * u)
+            val dir = Vector3(rr * cos(theta), u, rr * sin(theta))
+            // 半径按平方分布，靠近身体的多一些
+            val t = rnd.nextFloat()
+            val radius = innerRadius + (outerRadius - innerRadius) * (t * t)
+            val p = Vector3(
+                center.x + dir.x * radius,
+                (center.y + dir.y * radius * 0.55f).coerceIn(0.35f, 2.4f),
+                center.z + dir.z * radius,
+            )
+            d.pos = p
+            d.vel = Vector3(0f, 0f, 0f)
+            d.entity.components[TransformComponent::class.java]?.setPosition(p)
+        }
+        lastCenter = center
+        android.util.Log.i("MRBALL", "dust reseed around ${center}")
+    }
+
     fun update(dt: Float, time: Float, palms: List<Vector3>) {
         if (dots.isEmpty()) return
+        val center = cameraEntity?.components[TransformComponent::class.java]?.position
+        if (center != null) {
+            val moved = lastCenter?.let { distance(center, it) } ?: Float.MAX_VALUE
+            if (moved > 1.2f) reseed(center)
+        }
+
         for (d in dots) {
-            // 低频漂移，路径平滑不重复
             val wander = Vector3(
                 sin(time * 0.29f + d.phase),
                 sin(time * 0.37f + d.phase * 1.6f) * 0.5f,
@@ -130,7 +150,6 @@ class AmbientMagic(
             )
             d.vel = d.vel + wander * (0.045f * dt)
 
-            // 手掌气流：沿远离手掌的方向推开
             for (palm in palms) {
                 val dx = d.pos.x - palm.x
                 val dy = d.pos.y - palm.y
@@ -146,16 +165,19 @@ class AmbientMagic(
             d.vel = d.vel * (1f - 1.1f * dt)
             d.pos = d.pos + d.vel * dt
 
-            // 软边界
-            val r = kotlin.math.sqrt(d.pos.x * d.pos.x + d.pos.z * d.pos.z)
-            val maxR = radiusXZ * 1.2f
-            if (r > maxR) {
-                val k = maxR / r
-                d.pos = Vector3(d.pos.x * k, d.pos.y, d.pos.z * k)
+            // 只允许在身体附近活动，跑远了拉回壳层内
+            val c = center ?: lastCenter
+            if (c != null) {
+                val off = d.pos - c
+                val r = kotlin.math.sqrt(off.x * off.x + off.y * off.y + off.z * off.z)
+                if (r > outerRadius) {
+                    val k = outerRadius / r
+                    d.pos = c + off * k
+                    d.vel = d.vel * 0.2f
+                }
             }
-            d.pos = Vector3(d.pos.x, d.pos.y.coerceIn(0.2f, height * 1.1f), d.pos.z)
+            d.pos = Vector3(d.pos.x, d.pos.y.coerceIn(0.3f, 2.5f), d.pos.z)
 
-            // 呼吸：尺寸与亮度同步起伏
             val breath = sin(time * d.pulseSpeed + d.phase)
             val scale = d.baseScale * (1f + 0.35f * breath)
             val glow = 0.75f + 0.45f * breath
@@ -172,6 +194,13 @@ class AmbientMagic(
                 setScaleVector(Vector3(scale, scale, scale))
             }
         }
+    }
+
+    private fun distance(a: Vector3, b: Vector3): Float {
+        val dx = a.x - b.x
+        val dy = a.y - b.y
+        val dz = a.z - b.z
+        return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
     }
 
     private companion object {
